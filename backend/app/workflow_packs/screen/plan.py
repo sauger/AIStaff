@@ -420,7 +420,20 @@ def plan_change(
 
 
 _FORBIDDEN_DRAFT_KEYS = {"frame", "x", "y", "document", "operations"}
+_INTENT_KINDS = {
+    "create",
+    "edit",
+    "modify_selected",
+    "modify_screen",
+    "query",
+    "screen_data",
+    "assess",
+    "confirm",
+    "cancel",
+    "help",
+}
 _DRAFT_KEYS = {
+    "allowCrossDomain",
     "goal",
     "screenTitle",
     "sources",
@@ -428,6 +441,7 @@ _DRAFT_KEYS = {
     "assumptions",
     "unmatched",
     "placement",
+    "intentKind",
     "joinRequested",
     "append",
     "layoutPreset",
@@ -868,6 +882,9 @@ def _sanitize_draft(value: Any) -> dict[str, Any]:
     placement = value.get("placement")
     if placement in {"current", "new"}:
         draft["placement"] = placement
+    intent_kind = value.get("intentKind")
+    if intent_kind in _INTENT_KINDS:
+        draft["intentKind"] = intent_kind
     if isinstance(value.get("joinRequested"), bool):
         draft["joinRequested"] = value["joinRequested"]
     if isinstance(value.get("append"), bool):
@@ -893,23 +910,36 @@ def _is_number_field(field: dict[str, Any]) -> bool:
     return _field_type(field) in {"number", "integer", "float", "decimal", "numeric"}
 
 
-def _pick_default_dataset(datasets: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Prefer a dataset that can carry the four-module default plan."""
+def _dataset_version_id(dataset: dict[str, Any]) -> str:
+    return str(dataset.get("datasetVersionId") or "")
+
+
+def _pick_default_dataset(
+    datasets: list[dict[str, Any]],
+    preferred_ids: Collection[str] = (),
+) -> dict[str, Any] | None:
+    """Pick a default dataset only when the available domain is unambiguous.
+
+    The old heuristic scored catalog entries and awarded +10 for a 合同额
+    field, so a mixed catalog (ops_* demo data next to live ERP data) always
+    resolved to ERP.  Now:
+
+    * a screen-declared domain restricts the candidates; a cross-domain
+      dataset is never chosen silently;
+    * a dataset is only picked when exactly one candidate remains.  More than
+      one candidate means the caller must ask the user.
+    """
 
     if not datasets:
         return None
-    scored: list[tuple[int, dict[str, Any]]] = []
-    for dataset in datasets:
-        fields = [item for item in dataset.get("fields") or [] if isinstance(item, dict)]
-        numbers = [item for item in fields if _is_number_field(item)]
-        dims = [item for item in fields if not _is_number_field(item)]
-        names = {_compact(item.get("displayName"), 80) for item in fields}
-        score = len(numbers) * 2 + len(dims)
-        if "合同额" in names or "合同金额" in names:
-            score += 10
-        scored.append((score, dataset))
-    scored.sort(key=lambda item: -item[0])
-    return scored[0][1] if scored and scored[0][0] > 0 else datasets[0]
+    preferred = {str(item) for item in preferred_ids if item}
+    if preferred:
+        in_domain = [item for item in datasets if _dataset_version_id(item) in preferred]
+        if len(in_domain) == 1:
+            return in_domain[0]
+        if len(in_domain) > 1:
+            return None
+    return datasets[0] if len(datasets) == 1 else None
 
 
 def _field_by_name(dataset: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any] | None:
@@ -932,18 +962,22 @@ def build_default_screen_plan(
     *,
     user_message: str,
     datasets: list[dict[str, Any]],
+    preferred_ids: Collection[str] = (),
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Build a proposal for the four default modules.
 
     This is a proposal only: ai-screen still resolves fields, validates the
     draft and persists it. No field is invented; unsupported roles are omitted
-    with an assumption instead.
+    with an assumption instead.  When the dataset is ambiguous the plan stays
+    empty on purpose: ai-screen turns the assumption into a dataset question.
     """
 
     _ = user_message
-    dataset = _pick_default_dataset(datasets)
+    dataset = _pick_default_dataset(datasets, preferred_ids)
     if dataset is None:
-        return [], ["当前目录没有可用数据集，先补充数据源。"], []
+        if not datasets:
+            return [], ["当前目录没有可用数据集，先补充数据源。"], []
+        return [], ["当前有多份可用数据，需要先确认这次用哪一份，再生成默认方案。"], []
     fields = [item for item in dataset.get("fields") or [] if isinstance(item, dict)]
     numbers = [item for item in fields if _is_number_field(item)]
     dims = [item for item in fields if not _is_number_field(item)]
@@ -1212,7 +1246,8 @@ def build_requested_chart_plan(
 
 
 _ADD_RE = re.compile(
-    r"(?:增加|添加|新增|补充|追加|加)\s*(?:一|两|三|几|\d+)\s*(?:个|张|块|条|组|列)?"
+    r"(?:增加|添加|新增|补充|追加|加|补|插入)"
+    r"\s*(?:(?:一|两|三|几|\d+)\s*)?(?:个|张|块|条|组|列)?"
 )
 _REPLACE_RE = re.compile(r"(?:重做|重新生成|重新排版|重新设计|整屏|覆盖|替换|换一版|从零|清空)")
 
@@ -1252,12 +1287,28 @@ def build_screen_plan_draft(
     _ = bind
     goal = _compact(user_message, 200) or "新大屏"
     draft: dict[str, Any] = {"goal": goal}
+    # The executor uses the intent kind as a write-safety hint: an edit turn
+    # must never be carried out as a whole-screen replacement.
+    if turn_context is not None and getattr(turn_context, "intent", None) is not None:
+        draft["intentKind"] = str(turn_context.intent.kind)
     if _wants_append(user_message, turn_context):
         draft["append"] = True
     title = "" if draft.get("append") else _title_from_message(user_message)
     if title:
         draft["screenTitle"] = title
     datasets = _catalog_datasets(catalog)
+    # Data-source isolation: when the open screen already binds datasets, the
+    # planner only sees that domain.  A different dataset requires the user to
+    # name it explicitly (handled by _explicit_sources below), never a guess.
+    domain_ids = [
+        str(item)
+        for item in (getattr(turn_context, "dataset_versions", None) or [])
+        if item
+    ]
+    if domain_ids:
+        scoped = [item for item in datasets if _dataset_version_id(item) in domain_ids]
+        if scoped:
+            datasets = scoped
     # "新增合同额…" starts with an action verb; matching the raw text would
     # also hit the field "新增合同" and invent a duplicate metric.
     slot_text = (
@@ -1310,10 +1361,9 @@ def build_screen_plan_draft(
     elif requested_chart_message:
         slot, chart_notes, chart_sources = requested_chart
         assumptions.extend(chart_notes)
-        if slot is not None:
-            slots = [slot]
-            if not sources and chart_sources:
-                sources = chart_sources
+        slots = [slot] if slot is not None else []
+        if slot is not None and not sources and chart_sources:
+            sources = chart_sources
         # An explicit chart ask must never fall back to the four-module
         # template; without a usable field the draft stays empty and the
         # assumptions explain what is missing.
@@ -1360,10 +1410,20 @@ def build_screen_plan_draft(
         and not slots
         and not requested_chart_message
     ):
-        slots, default_notes, default_sources = build_default_screen_plan(
-            user_message=user_message,
-            datasets=datasets,
-        )
+        if draft.get("append"):
+            # "新增一个组件" without saying which one: never invent four
+            # modules and append them. Ask what to add instead.
+            slots, default_notes, default_sources = [], [], []
+            assumptions.append(
+                "需要说明要新增什么组件（图表类型 + 指标/维度），"
+                "例如「加一个柱状图，按部门看合同额」。"
+            )
+        else:
+            slots, default_notes, default_sources = build_default_screen_plan(
+                user_message=user_message,
+                datasets=datasets,
+                preferred_ids=domain_ids,
+            )
         assumptions.extend(default_notes)
         if (
             not sources
@@ -1420,6 +1480,19 @@ def merge_clarification_draft(
     draft = _sanitize_draft(base_draft)
     if not _compact(draft.get("screenTitle"), 60) and _compact(patch.get("screenTitle"), 60):
         draft["screenTitle"] = patch["screenTitle"]
+    # domain_miss answers are minted by ai-screen and may move the draft to an
+    # append on the current screen, or clear slots that named out-of-domain
+    # fields. Ordinary patches never carry these keys, so a user's earlier
+    # placement choice is never overridden by accident.
+    for key in ("append", "placement", "allowCrossDomain"):
+        if key in patch:
+            draft[key] = patch[key]
+    if patch.get("clearSlots") is True:
+        draft["slots"] = []
+    if patch.get("replaceSources") is True:
+        # A domain answer replaces the data source. Merging would keep the
+        # stale out-of-domain slug and re-trigger the same question.
+        draft["sources"] = []
     sources = list(draft.get("sources") or [])
     for item in patch.get("sources") or []:
         token = _compact(item, 80)

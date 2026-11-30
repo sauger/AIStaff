@@ -92,3 +92,19 @@ def test_explicit_chart_without_append_also_skips_the_four_module_default() -> N
     assert len(draft["slots"]) == 1
     assert draft["slots"][0]["chartType"] == "line"
     assert draft["slots"][0]["dimensions"] == ["计划开始日期"]
+
+
+def test_explicit_chart_without_usable_fields_leaves_an_empty_plan() -> None:
+    from app.workflow_packs.screen.plan import build_screen_plan_draft
+
+    draft = build_screen_plan_draft(
+        user_message="生成一个饼图",
+        turn_context=None,
+        bind={},
+        catalog={"datasets": [{"name": "只有文字", "slug": "text_only", "fields": [
+            _field("fld_name", "名称", "dimension", "text"),
+        ]}]},
+    )
+
+    assert draft.get("slots") in (None, [])
+    assert any("字段" in note for note in draft.get("assumptions") or [])
