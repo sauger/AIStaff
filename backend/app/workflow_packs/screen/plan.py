@@ -1034,6 +1034,183 @@ def build_default_screen_plan(
     return slots[:12], assumptions, [_compact(dataset.get("slug"), 80)]
 
 
+_CHART_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("line", ("折线", "趋势")),
+    ("pie", ("饼图", "环形")),
+    ("bar", ("柱状", "柱形", "条形")),
+    ("metric", ("指标卡", "数字卡")),
+    ("table", ("明细表", "明细", "表格")),
+    ("map", ("地图",)),
+)
+
+
+def _requested_chart_type(message: str) -> str | None:
+    """Return the chart the user explicitly asked for, if any."""
+
+    for chart_type, words in _CHART_WORDS:
+        if any(word in message for word in words):
+            return chart_type
+    return None
+
+
+def _date_like(field: dict[str, Any]) -> bool:
+    name = _compact(field.get("displayName"), 80)
+    if _field_type(field) in {"date", "datetime", "time"}:
+        return True
+    return any(token in name for token in ("日期", "时间", "月份", "月度"))
+
+
+def build_requested_chart_plan(
+    *,
+    user_message: str,
+    datasets: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[str], list[str]]:
+    """Build one slot for an explicit "加一个折线图/饼图/指标卡" append.
+
+    ``build_default_screen_plan`` always proposes the four-module template;
+    that is wrong when the user names a concrete component.  This builder
+    honours the requested chart type and only uses fields that exist.
+    """
+
+    chart_type = _requested_chart_type(user_message)
+    if chart_type is None:
+        return None, [], []
+    if not datasets:
+        return None, ["当前目录没有可用数据集，无法生成图表；请先接入数据源。"], []
+
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for dataset in datasets:
+        fields = [item for item in dataset.get("fields") or [] if isinstance(item, dict)]
+        numbers = [item for item in fields if _is_number_field(item)]
+        dims = [item for item in fields if not _is_number_field(item)]
+        if chart_type == "metric" and not numbers:
+            continue
+        if chart_type not in {"metric", "table"} and (not numbers or not dims):
+            continue
+        if chart_type == "table" and not dims:
+            continue
+        names = {_compact(item.get("displayName"), 80) for item in fields}
+        score = len(numbers) * 2 + len(dims)
+        score += sum(3 for name in names if name and name in user_message)
+        if any(
+            _compact(item.get("displayName"), 80) in user_message
+            for item in numbers
+        ):
+            score += 25
+        if chart_type == "line" and any(_date_like(item) for item in dims):
+            score += 4
+        if "合同额" in names or "合同金额" in names:
+            score += 2
+        candidates.append((score, dataset))
+    if not candidates:
+        return None, ["没有找到能承载这个组件的字段；请补充数据源或换个图表类型。"], []
+    candidates.sort(key=lambda item: -item[0])
+    dataset = candidates[0][1]
+    fields = [item for item in dataset.get("fields") or [] if isinstance(item, dict)]
+    numbers = [item for item in fields if _is_number_field(item)]
+    dims = [item for item in fields if not _is_number_field(item)]
+    slug = str(dataset.get("slug") or "")
+
+    def label(field: dict[str, Any]) -> str:
+        return _compact(field.get("displayName") or field.get("fieldId"), 80)
+
+    def mentioned(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [item for item in items if label(item) and label(item) in user_message]
+
+    dimension: dict[str, Any] | None = None
+    if chart_type != "metric":
+        options = mentioned(dims)
+        if not options and chart_type == "line":
+            options = [item for item in dims if _date_like(item)]
+        if not options and chart_type == "table":
+            options = [
+                item
+                for item in dims
+                if label(item) in {"项目名称", "客户", "部门", "阶段"}
+            ]
+        if not options:
+            options = [item for item in dims if label(item) in {"阶段", "部门", "类型"}]
+        dimension = options[0] if options else (dims[0] if dims else None)
+        if dimension is None:
+            return None, ["这个数据集没有维度字段，无法按维度出图。"], [slug] if slug else []
+
+    measure: dict[str, Any] | None = None
+    aggregation = "sum"
+    count_requested = any(
+        token in user_message for token in ("项目数", "项目数量", "项目总数")
+    )
+    count_field = _field_by_name(dataset, ("项目数", "项目数量"))
+    project_field = _field_by_name(dataset, ("项目ID", "项目名称"))
+    chosen = mentioned(numbers)
+    if count_requested and count_field is not None:
+        measure = count_field
+    elif count_requested and project_field is not None:
+        measure = project_field
+        aggregation = "count"
+    elif chosen:
+        measure = chosen[0]
+    elif chart_type == "metric":
+        measure = _field_by_name(dataset, ("合同额", "合同金额")) or numbers[0]
+    elif chart_type == "line":
+        # "启动/完成趋势" names no measure; count projects along the date axis.
+        measure = project_field
+        if measure is not None:
+            aggregation = "count"
+        else:
+            measure = count_field or numbers[0]
+    elif chart_type == "table":
+        measure = _field_by_name(dataset, ("合同额", "合同金额")) or (
+            numbers[0] if numbers else None
+        )
+    else:
+        measure = _field_by_name(dataset, ("项目数", "项目数量")) or _field_by_name(
+            dataset, ("合同额", "合同金额")
+        ) or numbers[0]
+
+    assumptions: list[str] = []
+    measure_label = label(measure) if measure is not None else ""
+    if chart_type == "line" and measure is not None and aggregation == "count":
+        measure_label = "项目数"
+    if dimension is not None and chart_type == "line" and not _date_like(dimension):
+        assumptions.append(f"目录没有可用的日期字段，趋势先按「{label(dimension)}」展示。")
+    if chart_type == "line":
+        title = f"{measure_label or label(dimension)}趋势"
+    elif chart_type == "pie":
+        title = f"{label(dimension)}{measure_label}分布"
+    elif chart_type == "bar":
+        title = _group_title(label(dimension), measure_label)
+    elif chart_type == "metric":
+        title = measure_label or "指标"
+    elif chart_type == "table":
+        title = "项目经营明细" if label(dimension) == "项目名称" else "明细"
+    else:
+        title = f"{label(dimension)}地图"
+    slot: dict[str, Any] = {
+        "title": _compact(title, 80),
+        "role": {
+            "line": "trend",
+            "pie": "compare",
+            "bar": "compare",
+            "metric": "metric",
+            "table": "detail",
+            "map": "compare",
+        }[chart_type],
+        "chartType": chart_type,
+        "dimensions": [label(dimension)] if dimension is not None else [],
+        "measures": [label(measure)] if measure is not None else [],
+        "measureAggregations": [aggregation] if measure is not None else [],
+    }
+    if slug:
+        slot["datasetSlug"] = slug
+    if chart_type == "line" and aggregation == "count":
+        slot["seriesNames"] = ["项目数"]
+    if chart_type == "line" and dimension is not None and _date_like(dimension):
+        assumptions.append(
+            f"按「{label(dimension)}」统计项目数；启动/完成两条曲线需分别建图。"
+        )
+    return slot, assumptions, [slug] if slug else []
+
+
 _ADD_RE = re.compile(
     r"(?:增加|添加|新增|补充|追加|加)\s*(?:一|两|三|几|\d+)\s*(?:个|张|块|条|组|列)?"
 )
@@ -1114,6 +1291,14 @@ def build_screen_plan_draft(
         template_id = None
         custom_request = False
     assumptions = list(draft.get("assumptions") or [])
+    requested_chart = (
+        build_requested_chart_plan(user_message=user_message, datasets=datasets)
+        if draft.get("append")
+        else (None, [], [])
+    )
+    requested_chart_message = bool(draft.get("append")) and _requested_chart_type(
+        user_message
+    ) is not None
     if custom_request:
         slots = custom_slots
         assumptions.extend(custom_notes)
@@ -1124,6 +1309,16 @@ def build_screen_plan_draft(
                 custom_sources.append(slug)
         if not sources and custom_sources:
             sources = custom_sources
+    elif requested_chart_message:
+        slot, chart_notes, chart_sources = requested_chart
+        assumptions.extend(chart_notes)
+        if slot is not None:
+            slots = [slot]
+            if not sources and chart_sources:
+                sources = chart_sources
+        # An explicit chart ask must never fall back to the four-module
+        # template; without a usable field the draft stays empty and the
+        # assumptions explain what is missing.
     elif template_id:
         slots = template_slots(template_id, {"datasets": datasets})
         template_sources = []
@@ -1161,7 +1356,12 @@ def build_screen_plan_draft(
         # the draft for ai-screen to mark unmatched and return an actionable
         # needs_input/follow-up.
         slots, default_notes, default_sources = [], [], []
-    elif not custom_request and not template_id and not slots:
+    elif (
+        not custom_request
+        and not template_id
+        and not slots
+        and not requested_chart_message
+    ):
         slots, default_notes, default_sources = build_default_screen_plan(
             user_message=user_message,
             datasets=datasets,
