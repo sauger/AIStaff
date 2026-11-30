@@ -9,6 +9,8 @@ ScreenIntentKind = Literal[
     "modify_selected",
     "modify_screen",
     "query",
+    "screen_data",
+    "assess",
     "confirm",
     "cancel",
     "help",

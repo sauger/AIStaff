@@ -26,6 +26,9 @@ _WORKFLOW_METADATA: dict[str, Any] = {
                 "get_screen",
                 "get_screen_plan",
                 "revise_screen_plan",
+                "get_screen_data",
+                "inspect_screen",
+                "list_dimension_opportunities",
                 "describe_dataset",
                 "list_component_types",
                 "knowledge_search",
@@ -314,6 +317,106 @@ def screen_sop_content(
                 metadata={"template": "$out.compose_query_reply.data.reply"},
             ),
             _node(
+                "inspect_screen",
+                "只读体检当前大屏",
+                runtime_action="tool",
+                tool_refs=["inspect_screen"],
+                metadata={
+                    "tool": "inspect_screen",
+                    "arguments": {
+                        "screenId": "$bind.screen_id",
+                        "aspects": ["layout", "style", "content", "data"],
+                    },
+                    "next_step_id": "list_dimension_opportunities",
+                },
+            ),
+            _node(
+                "list_dimension_opportunities",
+                "分析还可补充的维度",
+                runtime_action="tool",
+                tool_refs=["list_dimension_opportunities"],
+                metadata={
+                    "tool": "list_dimension_opportunities",
+                    "arguments": {"screenId": "$bind.screen_id", "limit": 6},
+                    "next_step_id": "compose_advisor_reply",
+                },
+            ),
+            _node(
+                "compose_advisor_reply",
+                "组织只读诊断回复",
+                runtime_action="structured_llm",
+                instruction=(
+                    "只根据 inspect_screen 的 issues/components 与 list_dimension_opportunities 作答："
+                    "引用具体组件名、问题码与证据，按 blocker/warning/idea 排序，最多讲 5 条；"
+                    "维度建议最多讲 3 条，必须带字段名；没有问题时明确说没发现确定性问题。"
+                    "不要编造未返回的问题或字段，不要声称已改方案或写屏。"
+                ),
+                metadata={"handler": "screen_advisor_reply", "next_step_id": "reply_advisor"},
+            ),
+            _node(
+                "reply_advisor",
+                "回复诊断结果",
+                runtime_action="reply",
+                metadata={"template": "$out.compose_advisor_reply.data.reply"},
+            ),
+            _node(
+                "list_dimension_only",
+                "数据维度建议（只读）",
+                runtime_action="tool",
+                tool_refs=["list_dimension_opportunities"],
+                metadata={
+                    "tool": "list_dimension_opportunities",
+                    "arguments": {"screenId": "$bind.screen_id", "limit": 6},
+                    "next_step_id": "compose_dimension_reply",
+                },
+            ),
+            _node(
+                "compose_dimension_reply",
+                "组织数据维度建议",
+                runtime_action="structured_llm",
+                instruction=(
+                    "只根据 list_dimension_opportunities 回答用户关心的数据/维度问题："
+                    "列最多 3 条机会，必须带字段名、数据集与建议组件类型；"
+                    "不要提布局、字号、配色、对齐等 UI 问题，除非用户明确问了；"
+                    "没有机会时说明缺哪些字段；不要声称已改方案或写屏。"
+                ),
+                metadata={"handler": "screen_dimension_reply", "next_step_id": "reply_dimension"},
+            ),
+            _node(
+                "reply_dimension",
+                "回复数据维度建议",
+                runtime_action="reply",
+                metadata={"template": "$out.compose_dimension_reply.data.reply"},
+            ),
+            _node(
+                "get_screen_data",
+                "读取屏上实际数据",
+                runtime_action="tool",
+                tool_refs=["get_screen_data"],
+                metadata={
+                    "tool": "get_screen_data",
+                    "arguments": {"screenId": "$bind.screen_id"},
+                    "next_step_id": "compose_screen_data_reply",
+                },
+            ),
+            _node(
+                "compose_screen_data_reply",
+                "组织数据现状回复",
+                runtime_action="structured_llm",
+                instruction=(
+                    "只根据 get_screen_data 的 components 作答：引用组件名、status、聚合值与 dataAsOf；"
+                    "error 说明错误码，unbound 说明未绑定，stale 说明是缓存值。不要把失败说成 0，"
+                    "不要编造数值，不要改方案或写屏。"
+                ),
+                metadata={"handler": "screen_data_reply", "next_step_id": "reply_screen_data"},
+            ),
+            _node(
+                "reply_screen_data",
+                "回复屏上数据",
+                runtime_action="reply",
+                metadata={"template": "$out.compose_screen_data_reply.data.reply"},
+            ),
+            _node(
                 "present_plan",
                 "读取当前方案",
                 runtime_action="tool",
@@ -565,6 +668,16 @@ def screen_sop_content(
             {"source_node_id": "bind", "next_node_id": "query_dataset"},
             {"source_node_id": "query_dataset", "next_node_id": "compose_query_reply"},
             {"source_node_id": "compose_query_reply", "next_node_id": "reply_query"},
+            {"source_node_id": "bind", "next_node_id": "inspect_screen"},
+            {"source_node_id": "inspect_screen", "next_node_id": "list_dimension_opportunities"},
+            {"source_node_id": "list_dimension_opportunities", "next_node_id": "compose_advisor_reply"},
+            {"source_node_id": "compose_advisor_reply", "next_node_id": "reply_advisor"},
+            {"source_node_id": "bind", "next_node_id": "list_dimension_only"},
+            {"source_node_id": "list_dimension_only", "next_node_id": "compose_dimension_reply"},
+            {"source_node_id": "compose_dimension_reply", "next_node_id": "reply_dimension"},
+            {"source_node_id": "bind", "next_node_id": "get_screen_data"},
+            {"source_node_id": "get_screen_data", "next_node_id": "compose_screen_data_reply"},
+            {"source_node_id": "compose_screen_data_reply", "next_node_id": "reply_screen_data"},
             {"source_node_id": "bind", "next_node_id": "present_plan"},
             {"source_node_id": "present_plan", "next_node_id": "present_catalog"},
             {"source_node_id": "present_catalog", "next_node_id": "compose_plan_reply_present"},
@@ -593,6 +706,9 @@ def screen_sop_content(
             "reply_plan_resume",
             "reply_revise",
             "reply_query",
+            "reply_advisor",
+            "reply_screen_data",
+            "reply_dimension",
             "reply_present",
             "ask_data",
         ],

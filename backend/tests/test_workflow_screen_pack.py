@@ -868,6 +868,47 @@ def test_intent_query_routes_to_read_only_data_answer() -> None:
     assert outcome.next_step_id == "query_dataset"
 
 
+def test_intent_assess_routes_to_read_only_inspection() -> None:
+    outcome = _bind(
+        _context(intent=ScreenIntent(kind="assess", confidence=0.95)),
+        "根据现有组件有什么建议，排版还能怎么优化",
+    )
+    assert outcome.missing_fields == []
+    assert outcome.bind["mode"] == "plan"
+    assert outcome.next_step_id == "inspect_screen"
+
+
+def test_intent_screen_data_routes_to_rendered_values() -> None:
+    outcome = _bind(
+        _context(intent=ScreenIntent(kind="screen_data", confidence=0.95)),
+        "这个组件现在显示多少",
+    )
+    assert outcome.missing_fields == []
+    assert outcome.bind["mode"] == "plan"
+    assert outcome.next_step_id == "get_screen_data"
+
+
+def test_intent_assess_ignores_task_placement() -> None:
+    outcome = _bind(
+        _context(
+            placement="new",
+            intent=ScreenIntent(kind="assess", confidence=0.95),
+        ),
+        "这张屏排版有什么建议",
+    )
+    assert outcome.next_step_id == "inspect_screen"
+    assert outcome.missing_fields == []
+
+
+def test_intent_assess_without_screen_asks_for_target() -> None:
+    outcome = _bind(
+        _context(screen_id=None, intent=ScreenIntent(kind="assess", confidence=0.95)),
+        "这张屏排版有什么建议",
+    )
+    assert outcome.missing_fields == ["target_screen"]
+    assert outcome.next_step_id is None
+
+
 def test_low_confidence_intent_falls_back_to_rules() -> None:
     outcome = _bind(
         _context(count=0, intent=ScreenIntent(kind="modify_screen", confidence=0.4)),
@@ -1256,6 +1297,40 @@ def test_add_request_on_a_nonempty_screen_is_marked_append() -> None:
 
     assert draft["append"] is True
     assert draft["slots"]
+
+
+def test_demo_append_message_keeps_the_screen_title_and_finds_the_slot() -> None:
+    message = "大屏标题是 临时大屏。新增一个指标卡：合同额合计（万元）"
+    draft = build_screen_plan_draft(
+        user_message=message,
+        turn_context=_context(
+            screen_id="scr_1",
+            count=5,
+            intent=ScreenIntent(kind="create", confidence=0.9, target="current"),
+        ),
+        bind={},
+        catalog=_CATALOG,
+    )
+
+    assert draft["append"] is True
+    assert "screenTitle" not in draft
+    assert draft["slots"]
+
+
+def test_replace_request_is_not_append_even_with_add_words() -> None:
+    message = "把当前大屏替换成销售驾驶舱，再加一个进度指标"
+    draft = build_screen_plan_draft(
+        user_message=message,
+        turn_context=_context(
+            screen_id="scr_1",
+            count=5,
+            intent=ScreenIntent(kind="create", confidence=0.9, target="current"),
+        ),
+        bind={},
+        catalog=_CATALOG,
+    )
+
+    assert draft.get("append") is not True
 
 
 def test_default_plan_slot_titles_are_human_readable() -> None:
@@ -2285,6 +2360,15 @@ def test_screen_sop_has_revise_and_query_spines() -> None:
     assert ("draft_intent", "revise_plan") in edges
     assert ("revise_plan", "compose_revise_reply") in edges
     assert ("query_dataset", "compose_query_reply") in edges
+    assert {"inspect_screen", "compose_advisor_reply", "reply_advisor"} <= set(nodes)
+    assert {"get_screen_data", "compose_screen_data_reply", "reply_screen_data"} <= set(nodes)
+    assert "list_dimension_opportunities" in nodes
+    assert ("inspect_screen", "list_dimension_opportunities") in edges
+    assert ("list_dimension_opportunities", "compose_advisor_reply") in edges
+    assert ("get_screen_data", "compose_screen_data_reply") in edges
+    assert {"reply_advisor", "reply_screen_data"} <= set(content["terminal_node_ids"])
+    assert "inspect_screen" in nodes["inspect_screen"]["capability_refs"]["tool_ids"]
+    assert "get_screen_data" in nodes["get_screen_data"]["capability_refs"]["tool_ids"]
     assert "get_screen_plan" in nodes["get_current_plan"]["capability_refs"]["tool_ids"]
     assert "revise_screen_plan" in nodes["revise_plan"]["capability_refs"]["tool_ids"]
     assert nodes["revise_plan"]["metadata"]["arguments"]["retryOnStale"] is True
@@ -2342,6 +2426,95 @@ def test_screen_query_reply_answers_a_unique_dataset() -> None:
     )
     assert "合同额=10" in result["reply"]
     assert "当前方案和任务没有变化" in result["reply"]
+
+
+def test_screen_advisor_reply_reports_grounded_issues() -> None:
+    from app.workflow_packs.screen.plan import screen_advisor_reply
+
+    result = screen_advisor_reply(
+        user_message="排版有什么建议",
+        turn_context=None,
+        bind={},
+        slots={},
+        outputs={
+            "inspect_screen": {
+                "data": {
+                    "revision": 12,
+                    "components": [
+                        {"componentId": "c1", "name": "合同额", "type": "metric"},
+                        {"componentId": "c2", "name": "趋势", "type": "line"},
+                    ],
+                    "componentTypes": {"metric": 1, "line": 1},
+                    "issues": [
+                        {
+                            "code": "LAYOUT_OVERLAP",
+                            "severity": "blocker",
+                            "title": "组件重叠",
+                            "componentIds": ["c1", "c2"],
+                            "evidence": {"overlap": {"width": 20, "height": 30}},
+                        },
+                        {
+                            "code": "STYLE_FONT_SIZE",
+                            "severity": "warning",
+                            "title": "字号过小",
+                            "componentIds": ["c1"],
+                            "evidence": {"fontSize": 10},
+                        },
+                    ],
+                }
+            },
+            "list_dimension_opportunities": {
+                "data": {
+                    "opportunities": [
+                        {
+                            "code": "DIM_TIME_TREND",
+                            "title": "补时间维度：按「日期」看趋势",
+                            "suggestedComponentType": "line",
+                            "dimensions": [{"fieldId": "fld_date", "displayName": "日期"}],
+                            "measures": [{"fieldId": "fld_revenue", "displayName": "营收"}],
+                        }
+                    ]
+                }
+            },
+        },
+        metadata={},
+        llm=lambda *args, **kwargs: {},
+    )
+    reply = result["reply"]
+    assert "合同额" in reply and "趋势" in reply
+    assert "组件重叠" in reply and "20×30px" in reply
+    assert "字号过小" in reply and "10px" in reply
+    assert "日期" in reply and "营收" in reply
+    assert "没有改方案或写屏" in reply
+
+
+def test_screen_data_reply_never_turns_failure_into_zero() -> None:
+    from app.workflow_packs.screen.plan import screen_data_reply
+
+    result = screen_data_reply(
+        user_message="现在显示多少",
+        turn_context=None,
+        bind={},
+        slots={},
+        outputs={
+            "get_screen_data": {
+                "data": {
+                    "components": {
+                        "c1": {"name": "合同额", "status": "ok", "data": {"kind": "metric", "value": 120}},
+                        "c2": {"name": "趋势", "status": "error", "errorCode": "DATASET_VERSION_GONE"},
+                        "c3": {"name": "备注", "status": "unbound"},
+                    }
+                }
+            }
+        },
+        metadata={},
+        llm=lambda *args, **kwargs: {},
+    )
+    reply = result["reply"]
+    assert "合同额：120" in reply
+    assert "趋势：读取失败（DATASET_VERSION_GONE）" in reply
+    assert "备注：未绑定数据" in reply
+    assert "不会用 0 代替" in reply
 
 
 def test_binder_accepts_default_plan_in_the_same_task() -> None:
@@ -2538,3 +2711,66 @@ def test_plan_reply_revise_says_updated_not_first_turn() -> None:
     )
     assert "方案已更新" in result["reply"]
     assert "可以先选一个方向" not in result["reply"]
+
+
+def test_intent_assess_data_question_uses_dimension_only_branch() -> None:
+    outcome = _bind(
+        _context(intent=ScreenIntent(kind="assess", confidence=0.95)),
+        "你能帮我看看还有什么数据可加入吗，有什么建议",
+    )
+    assert outcome.missing_fields == []
+    assert outcome.bind["mode"] == "plan"
+    assert outcome.next_step_id == "list_dimension_only"
+
+
+def test_intent_assess_ui_question_keeps_full_inspection() -> None:
+    outcome = _bind(
+        _context(intent=ScreenIntent(kind="assess", confidence=0.95)),
+        "排版和配色有什么问题",
+    )
+    assert outcome.next_step_id == "inspect_screen"
+
+
+def test_screen_dimension_reply_only_discusses_data() -> None:
+    from app.workflow_packs.screen.plan import screen_dimension_reply
+
+    result = screen_dimension_reply(
+        user_message="还有什么数据可加入",
+        turn_context=None,
+        bind={},
+        slots={},
+        outputs={
+            "list_dimension_only": {
+                "data": {
+                    "opportunities": [
+                        {
+                            "code": "DIM_GEO_COVERAGE",
+                            "title": "补一个地域维度：按「区域」看分布",
+                            "suggestedComponentType": "map",
+                            "datasetName": "销售示例数据",
+                            "dimensions": [{"fieldId": "fld_region", "displayName": "区域"}],
+                            "measures": [{"fieldId": "fld_revenue", "displayName": "收入"}],
+                        }
+                    ]
+                }
+            }
+        },
+        metadata={},
+        llm=lambda *args, **kwargs: {},
+    )
+    reply = result["reply"]
+    assert "区域" in reply and "收入" in reply and "map" in reply
+    assert "布局" not in reply and "字号" not in reply and "对齐" not in reply
+    assert "没有改方案或写屏" in reply
+
+
+def test_screen_sop_declares_dimension_only_spine() -> None:
+    from app.workflow_packs.screen.sop import screen_sop_content
+
+    content = screen_sop_content()
+    nodes = {node["node_id"] for node in content["nodes"]}
+    edges = {(edge["source_node_id"], edge["next_node_id"]) for edge in content["edges"]}
+    assert {"list_dimension_only", "compose_dimension_reply", "reply_dimension"} <= nodes
+    assert ("list_dimension_only", "compose_dimension_reply") in edges
+    assert ("compose_dimension_reply", "reply_dimension") in edges
+    assert "reply_dimension" in content["terminal_node_ids"]

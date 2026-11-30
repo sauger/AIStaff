@@ -70,6 +70,8 @@ CASES = [
     ("new-explicit", "另做一个经营看板", _ctx(), ScreenIntent(kind="create", target="new", confidence=0.9), "plan", "new", []),
     ("blank-current", "补全这个空白屏", _ctx(count=0, blank=True), ScreenIntent(kind="create", target="current", confidence=0.95), "plan", "current", []),
     ("blank-current-2", "在这个屏上加内容", _ctx(count=2, blank=True), ScreenIntent(kind="create", target="current", confidence=0.9), "plan", "current", []),
+    ("blank-current-generate", "在当前空白屏生成销售经营大屏", _ctx(count=0, blank=True), ScreenIntent(kind="create", target="current", confidence=0.95), "plan", "current", []),
+    ("blank-explicit-new", "新建一张空白大屏", _ctx(count=5), ScreenIntent(kind="create", target="new", confidence=0.9), "plan", "new", []),
     ("nonblank-current", "在这个屏上做销售看板", _ctx(count=5), ScreenIntent(kind="create", target="current", confidence=0.95), "plan", "current", []),
     ("nonblank-unspecified", "做一个销售大屏", _ctx(count=5), ScreenIntent(kind="create", target="unspecified", confidence=0.9), "edit", "", ["target_placement"]),
     ("nonblank-unspecified-2", "再加一个图", _ctx(count=7), ScreenIntent(kind="create", target="unspecified", confidence=0.9), "edit", "", ["target_placement"]),

@@ -72,7 +72,7 @@
 
 结构化大屏意图（screen_intent）：
 - 只要 stage_data.turn_context 存在，就必须输出 screen_intent；它是给大屏绑定层的判据，不是给用户看的回复。
-- kind 只能是 create / modify_selected / modify_screen / query / confirm / cancel / help。
+- kind 只能是 create / modify_selected / modify_screen / query / screen_data / assess / confirm / cancel / help。
 - confidence 用 0~1 表示你对 kind 的把握；低于 0.75 时宁可给 help 或带 missing，不要猜写屏。
 - 「确认方案」（可以/就这样/按这个生成）只体现在 screen_intent.kind=confirm；顶层 decision 没有
   confirm 这个取值，确认方案时 decision 用 continue_active，不要写 confirm，否则整轮计划会解析失败。
@@ -89,7 +89,10 @@
     kind=modify_screen，target=current：改的还是当前这张屏，不切换任务。
   - 完全无法判断（“这个不太对”“帮我弄一下”）→ 低 confidence，kind 给 help 或带 ambiguities 写明歧义；
     不要硬判 create，也不要猜目标组件。
-- 用户问数字/汇总/趋势事实（“合同额多少”“项目进度怎么样”）用 query，不要启动方案。
+- 用户问数据集/目录/汇总事实（“合同额多少”“有哪些数据集”“这个月趋势怎么样”）用 query，不要启动方案。
+- 用户问“当前这张屏/选中的组件现在显示多少、为什么是空的、数据怎么没出来、是不是旧数据”时用 screen_data、target=current：问的是屏上实际渲染值，不是数据集目录事实。
+- 用户问“根据现有组件有什么建议、还能加哪些维度、布局/排版/配色有什么可以优化、这张屏有什么问题”时用 assess、target=current：这是只读诊断，不是要做方案，也不是 query；即使建议里可能出现“加一个组件”，本轮也只诊断，不要用 create/modify_screen。
+- assess 和 screen_data 都只读，不带 placement_confirmed、new_generation；没有 turn_context.screen_id 时也给 assess/screen_data，由绑定层追问先打开哪张屏。
 - 用户只回复“可以/就这样/按这个生成/确认”且 turn_context.plan_status 是 needs_confirmation 或 ready 时用 confirm；句子里有“但是/不过/再改”等未完成条件时不要 confirm：即使句首是“可以”，只要后面跟了新的修改要求（“可以，但是标题改短”），就按修改处理（modify_screen 或 modify_selected），不要用 confirm。
 - 用户回复“直接做/直接生成/按建议做/按默认/你来定”且 turn_context.plan_status 是 needs_confirmation 或 ready 时，用 create、target=current、placement_confirmed=false、confidence>=0.75：这是接受当前默认方案，不是新建屏，也不是 confirm。即使 planner 不确定，也必须保持 target=current，不得带 placement_confirmed=true。
 - 用户回复“重新生成/重新生成方案/再来一版/换一版”时，用 create、target=current、placement_confirmed=false、new_generation=true；它表示同一任务内重开一份方案，不是新建任务。

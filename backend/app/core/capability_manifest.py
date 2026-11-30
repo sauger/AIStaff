@@ -67,6 +67,9 @@ RESERVED_HARNESS_CAPABILITY_NAMES = {
 DEFAULT_CONVERSATION_ALLOWLIST = frozenset(
     {
         "get_screen",
+        "get_screen_data",
+        "inspect_screen",
+        "list_dimension_opportunities",
         "describe_dataset",
         "list_component_types",
         "knowledge_search",

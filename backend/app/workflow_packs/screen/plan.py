@@ -1034,6 +1034,30 @@ def build_default_screen_plan(
     return slots[:12], assumptions, [_compact(dataset.get("slug"), 80)]
 
 
+_ADD_RE = re.compile(
+    r"(?:增加|添加|新增|补充|追加|加)\s*(?:一|两|三|几|\d+)\s*(?:个|张|块|条|组|列)?"
+)
+_REPLACE_RE = re.compile(r"(?:重做|重新生成|重新排版|重新设计|整屏|覆盖|替换|换一版|从零|清空)")
+
+
+def _wants_append(user_message: str, turn_context: ScreenTurnContext | None) -> bool:
+    """Append intent anywhere in the sentence, not only at the start.
+
+    Ambiguous messages stay on the replace path; the ai-screen confirm guard
+    then requires an explicit "覆盖" confirmation before deleting anything.
+    """
+
+    if (
+        turn_context is None
+        or not turn_context.screen_id
+        or (turn_context.component_count or 0) == 0
+    ):
+        return False
+    if _REPLACE_RE.search(user_message):
+        return False
+    return bool(_ADD_RE.search(user_message))
+
+
 def build_screen_plan_draft(
     *,
     user_message: str,
@@ -1051,20 +1075,27 @@ def build_screen_plan_draft(
     _ = bind
     goal = _compact(user_message, 200) or "新大屏"
     draft: dict[str, Any] = {"goal": goal}
-    if (
-        turn_context is not None
-        and turn_context.screen_id
-        and (turn_context.component_count or 0) > 0
-        and user_message.strip().startswith(("增加", "添加", "新增", "补充", "加"))
-    ):
+    if _wants_append(user_message, turn_context):
         draft["append"] = True
-    title = _title_from_message(user_message)
+    title = "" if draft.get("append") else _title_from_message(user_message)
     if title:
         draft["screenTitle"] = title
     datasets = _catalog_datasets(catalog)
-    sources = _explicit_sources(user_message, datasets)
-    custom_slots, custom_notes = component_slots(user_message, catalog)
-    requested = requested_fields(user_message, catalog)
+    # "新增合同额…" starts with an action verb; matching the raw text would
+    # also hit the field "新增合同" and invent a duplicate metric.
+    slot_text = (
+        re.sub(
+            r"^.*?(?:增加|添加|新增|补充|追加|加)\s*(?:一|两|三|几|\d+)?\s*(?:个|张|块|条|组|列)?\s*[：:，,]?\s*",
+            "",
+            user_message,
+            count=1,
+        )
+        if draft.get("append")
+        else user_message
+    )
+    sources = _explicit_sources(slot_text, datasets)
+    custom_slots, custom_notes = component_slots(slot_text, catalog)
+    requested = requested_fields(slot_text, catalog)
     has_chart = any(
         word in user_message
         for word in ("文字", "文本", "表格", "柱状", "柱形", "条形", "折线", "趋势", "饼图", "指标卡")
@@ -1356,7 +1387,18 @@ def plan_reply(
             if name and name not in field_names:
                 field_names.append(name)
     if status in {"ready", "needs_confirmation"}:
-        if reply_kind == "revise":
+        if bool(data.get("append")) and reply_kind not in {"revise", "present"}:
+            titles = [
+                _compact(item.get("title"), 40)
+                for item in plan_slots
+                if _compact(item.get("title"), 40)
+            ]
+            listed = "、".join(titles[:6]) or f"{len(plan_slots)} 个组件"
+            reply = (
+                f"在当前大屏新增 {len(plan_slots)} 个组件：{listed}。"
+                "保留现有组件，确认后只追加这些组件；要改字段直接说。"
+            )
+        elif reply_kind == "revise":
             reply = "方案已更新，请确认后我再创建并填充大屏。"
         elif reply_kind == "present":
             if plan_slots:
@@ -1653,3 +1695,243 @@ def screen_query_reply(
     else:
         reply = "当前目录没有可用的数值摘要。当前方案和任务没有变化。"
     return {"reply": reply}
+
+
+_SEVERITY_LABEL = {"blocker": "必须先修", "warning": "建议修", "idea": "可选"}
+
+
+def _advisor_number(value: Any) -> str:
+    if isinstance(value, bool) or value is None:
+        return "—"
+    if isinstance(value, (int, float)):
+        if float(value).is_integer():
+            return str(int(value))
+        return f"{float(value):.2f}"
+    return str(value)
+
+
+def _advisor_evidence(code: str, evidence: dict[str, Any]) -> str:
+    if code == "LAYOUT_OUT_OF_CANVAS":
+        return "超出画布边界"
+    if code == "LAYOUT_OVERLAP":
+        overlap = evidence.get("overlap") or {}
+        width = _advisor_number(overlap.get("width"))
+        height = _advisor_number(overlap.get("height"))
+        return f"重叠约 {width}×{height}px"
+    if code == "STYLE_FONT_SIZE":
+        return f"字号 {_advisor_number(evidence.get('fontSize'))}px < 14px"
+    if code == "CONTENT_KPI_OVERLOAD":
+        return f"{_advisor_number(evidence.get('metricCount'))} 个指标卡，超过 8 个"
+    if code == "CONTENT_DUPLICATE_METRIC":
+        return "与其他组件共用同一数据集/维度/指标口径"
+    if code == "DATA_UNBOUND":
+        return "还没有绑定数据"
+    if code == "DATA_ERROR":
+        return f"数据读取失败（{evidence.get('errorCode') or '未知错误'}）"
+    if code == "DATA_STALE":
+        return "显示的是缓存数据"
+    return ""
+
+
+def _advisor_coverage_hints(type_counts: dict[str, Any]) -> list[str]:
+    kinds = {str(key) for key, count in type_counts.items() if count}
+    hints: list[str] = []
+    if not kinds & {"metric", "gauge", "progress", "liquid"}:
+        hints.append("规模概览（指标卡/仪表盘）")
+    if not kinds & {"line", "area", "peak", "timeline"}:
+        hints.append("趋势（折线/面积/峰值）")
+    if not kinds & {"pie", "funnel", "radar"}:
+        hints.append("结构占比（饼图/漏斗/雷达）")
+    if not kinds & {"bar", "heatmap"}:
+        hints.append("对比（柱状/热力）")
+    if "map" not in kinds:
+        hints.append("地域（地图）")
+    if "table" not in kinds:
+        hints.append("明细（表格）")
+    return hints[:3]
+
+
+@register_structured_step("screen_advisor_reply")
+def screen_advisor_reply(
+    *,
+    user_message: str,
+    turn_context: ScreenTurnContext | None,
+    bind: dict[str, Any],
+    slots: dict[str, Any],
+    outputs: dict[str, Any],
+    metadata: dict[str, Any],
+    llm: LlmGenerate,
+) -> dict[str, Any]:
+    """Explain deterministic inspect_screen issues without inventing more."""
+
+    _ = user_message, turn_context, bind, slots, metadata, llm
+    data = dict((outputs.get("inspect_screen") or {}).get("data") or {})
+    components = [item for item in (data.get("components") or []) if isinstance(item, dict)]
+    issues = [item for item in (data.get("issues") or []) if isinstance(item, dict)]
+    names = {
+        str(item.get("componentId")): str(item.get("name") or item.get("componentId"))
+        for item in components
+    }
+    if not components:
+        return {
+            "reply": (
+                "我看了这张屏：当前画布上还没有组件，所以没有布局或样式问题可诊断。"
+                "先告诉我要做什么主题，我可以按你的数据给出组件方案。"
+            )
+        }
+    revision = data.get("revision") or bind.get("revision") or "?"
+    lines = [
+        f"我看了这张屏（revision {revision}，{len(components)} 个组件，检查了布局/样式/内容/数据）："
+    ]
+    if not issues:
+        lines.append("没有发现确定性的布局、样式、内容或数据问题。")
+    else:
+        lines.append(f"发现 {len(issues)} 个确定性问题，按优先级：")
+        for index, issue in enumerate(issues[:5], start=1):
+            code = str(issue.get("code") or "")
+            who = "、".join(
+                names.get(str(cid), str(cid))
+                for cid in (issue.get("componentIds") or [])
+            )
+            evidence = _advisor_evidence(code, dict(issue.get("evidence") or {}))
+            severity = _SEVERITY_LABEL.get(str(issue.get("severity")), "")
+            suffix = f"；{evidence}" if evidence else ""
+            lines.append(f"{index}. [{severity}] {issue.get('title')}（{who}）{suffix}。")
+        if len(issues) > 5:
+            lines.append(f"另有 {len(issues) - 5} 条同类问题，先修 blocker 再处理其余。")
+    opportunities = [
+        item
+        for item in (
+            ((outputs.get("list_dimension_opportunities") or {}).get("data") or {}).get(
+                "opportunities"
+            )
+            or []
+        )
+        if isinstance(item, dict)
+    ]
+    if opportunities:
+        lines.append("还可以补的维度（来自数据集字段，不是猜的）：")
+        for index, item in enumerate(opportunities[:3], start=1):
+            dims = "、".join(
+                str(d.get("displayName") or d.get("fieldId"))
+                for d in (item.get("dimensions") or [])
+                if isinstance(d, dict)
+            )
+            measures = "、".join(
+                str(m.get("displayName") or m.get("fieldId"))
+                for m in (item.get("measures") or [])
+                if isinstance(m, dict)
+            )
+            fields = " × ".join(part for part in (dims, measures) if part)
+            lines.append(
+                f"{index}. {item.get('title')}（{fields}；建议{item.get('suggestedComponentType')}）"
+            )
+    else:
+        hints = _advisor_coverage_hints(dict(data.get("componentTypes") or {}))
+        if hints:
+            lines.append("还可以补的维度：" + "、".join(hints) + "；前提是数据集里有对应字段。")
+    lines.append("以上结论来自只读检查，没有改方案或写屏。")
+    return {"reply": "\n".join(lines)}
+
+
+@register_structured_step("screen_data_reply")
+def screen_data_reply(
+    *,
+    user_message: str,
+    turn_context: ScreenTurnContext | None,
+    bind: dict[str, Any],
+    slots: dict[str, Any],
+    outputs: dict[str, Any],
+    metadata: dict[str, Any],
+    llm: LlmGenerate,
+) -> dict[str, Any]:
+    """Report what the screen actually renders, including failures and staleness."""
+
+    _ = user_message, turn_context, bind, slots, metadata, llm
+    data = dict((outputs.get("get_screen_data") or {}).get("data") or {})
+    components = dict(data.get("components") or {})
+    if not components:
+        return {"reply": "这张屏目前没有可读取的数据组件。"}
+    parts: list[str] = []
+    for cid, item in list(components.items())[:8]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or cid)
+        status = item.get("status")
+        if status == "unbound":
+            parts.append(f"{name}：未绑定数据")
+            continue
+        if status == "error":
+            parts.append(f"{name}：读取失败（{item.get('errorCode') or '未知错误'}）")
+            continue
+        payload = dict(item.get("data") or {})
+        kind = payload.get("kind")
+        if kind == "metric":
+            shown = _advisor_number(payload.get("value"))
+        elif kind == "series":
+            shown = f"{len(payload.get('rows') or [])} 个数据点"
+        elif kind == "table":
+            shown = f"{len(payload.get('rows') or [])} 行（共 {payload.get('totalRows') or '?'} 行）"
+        elif kind == "map":
+            shown = f"{len(payload.get('points') or [])} 个区域"
+        else:
+            shown = "已返回数据"
+        if item.get("stale"):
+            shown += "，缓存值"
+        parts.append(f"{name}：{shown}")
+    reply = "屏上当前数据：" + "；".join(parts) + "。"
+    if len(components) > 8:
+        reply += f"其余 {len(components) - 8} 个组件未展开。"
+    reply += "读取失败的组件会保留上次可用值或明确报错，不会用 0 代替。"
+    return {"reply": reply}
+
+
+@register_structured_step("screen_dimension_reply")
+def screen_dimension_reply(
+    *,
+    user_message: str,
+    turn_context: ScreenTurnContext | None,
+    bind: dict[str, Any],
+    slots: dict[str, Any],
+    outputs: dict[str, Any],
+    metadata: dict[str, Any],
+    llm: LlmGenerate,
+) -> dict[str, Any]:
+    """Only discuss data dimensions; never surface layout/style opinions."""
+    _ = user_message, turn_context, bind, slots, metadata, llm
+    data = dict(
+        (outputs.get("list_dimension_only") or {}).get("data")
+        or (outputs.get("list_dimension_opportunities") or {}).get("data")
+        or {}
+    )
+    opportunities = [
+        item for item in (data.get("opportunities") or []) if isinstance(item, dict)
+    ]
+    if not opportunities:
+        missing = [str(item) for item in (data.get("missingCoverage") or [])]
+        suffix = f"（缺口：{'、'.join(missing)}）" if missing else ""
+        return {
+            "reply": (
+                "当前屏已覆盖的数据维度比较完整，没有找到可以直接补的字段级建议"
+                f"{suffix}。如果你能补充业务目标（例如看区域、看阶段转化），我可以再针对性地找字段。"
+            )
+        }
+    lines = ["从数据字段层面，还能补这些维度（来自数据集 schema，不是猜的）："]
+    for index, item in enumerate(opportunities[:3], start=1):
+        dims = "、".join(
+            str(d.get("displayName") or d.get("fieldId"))
+            for d in (item.get("dimensions") or [])
+            if isinstance(d, dict)
+        )
+        measures = "、".join(
+            str(m.get("displayName") or m.get("fieldId"))
+            for m in (item.get("measures") or [])
+            if isinstance(m, dict)
+        )
+        fields = " × ".join(part for part in (dims, measures) if part)
+        dataset = item.get("datasetName") or item.get("datasetVersionId") or ""
+        lines.append(
+            f"{index}. {item.get('title')}（{fields}；数据集「{dataset}」；建议{item.get('suggestedComponentType')}）"
+        )
+    lines.append("以上只是数据建议，没有改方案或写屏。")
+    return {"reply": "\n".join(lines)}

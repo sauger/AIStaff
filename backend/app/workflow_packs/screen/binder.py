@@ -40,10 +40,24 @@ def _request_id() -> str:
     return f"wfr_{uuid4().hex}"
 
 
-def _wants_blank_canvas(message: str) -> bool:
-    """Explicit blank-canvas request only (never a normal generation)."""
+_CREATE_SCREEN_WORDS = ("新建", "创建", "建一", "再建", "新开", "开一张", "给我建", "帮我建")
+
+
+def _wants_blank_canvas(
+    message: str, turn_context: ScreenTurnContext | None = None
+) -> bool:
+    """Explicit blank-canvas *creation* request only.
+
+    "在当前空白屏生成…" refers to the screen already open (a blank one), not a
+    request to create another screen. If a screen is active and the message
+    does not ask to create a new one, stay on the current screen.
+    """
 
     text = str(message or "")
+    has_screen = bool(_text(getattr(turn_context, "screen_id", "")))
+    explicit_create = any(word in text for word in _CREATE_SCREEN_WORDS)
+    if has_screen and not explicit_create:
+        return False
     for match in re.finditer("空白", text):
         start = match.start()
         before = text[max(0, start - 4) : start]
@@ -224,6 +238,18 @@ def _transition_outcome(
     )
 
 
+_DATA_WORDS = ("数据", "维度", "指标", "字段", "口径", "还能加", "可加入", "补充", "看什么")
+_UI_WORDS = ("排版", "布局", "样式", "配色", "颜色", "字体", "字号", "对比度", "对齐", "重叠", "留白", "视觉", "好看", "美观", "界面", "ui")
+
+
+def _wants_data_dimensions(message: str) -> bool:
+    """数据层建议（只谈维度/字段），与 UI/样式诊断区分开。"""
+    text = message.lower()
+    return any(word in text for word in _DATA_WORDS) and not any(
+        word in text for word in _UI_WORDS
+    )
+
+
 def _wants_template_choice(message: str) -> bool:
     text = _text(message)
     if not any(word in text for word in ("模板", "方向", "方案", "个")):
@@ -294,7 +320,7 @@ def bind_screen(
         # Normal whole-screen generation plans first and never creates the
         # screen. Only an explicit blank-canvas request enters create_blank.
         step = next_step_id or plan_step
-        if _wants_blank_canvas(message):
+        if _wants_blank_canvas(message, turn_context):
             step = "create_blank"
         elif (
             step == plan_step
@@ -570,7 +596,16 @@ def bind_screen(
     #    through to the placement question/transition below.
     if (
         task_placement in {"new", "current"}
-        and intent_kind not in {"modify_selected", "modify_screen", "query", "help", "cancel"}
+        and intent_kind
+        not in {
+            "modify_selected",
+            "modify_screen",
+            "query",
+            "screen_data",
+            "assess",
+            "help",
+            "cancel",
+        }
         and not (
             intent_kind == "create"
             and (new_generation or (placement_confirmed and target == "new"))
@@ -722,8 +757,24 @@ def bind_screen(
             return _ask("cancel_plan", "本轮已取消，没有写入大屏。")
         if intent_kind == "query":
             return _plan("current", next_step_id="query_dataset")
+        if intent_kind == "screen_data":
+            if not screen_id:
+                return _ask(
+                    "target_screen",
+                    "还没有打开大屏。请先进入一张大屏，我再读它当前显示的数据。",
+                )
+            return _plan("current", next_step_id="get_screen_data")
+        if intent_kind == "assess":
+            if not screen_id:
+                return _ask(
+                    "target_screen",
+                    "还没有打开大屏。请先进入一张大屏，我再看它的数据或样式。",
+                )
+            if _wants_data_dimensions(message):
+                return _plan("current", next_step_id="list_dimension_only")
+            return _plan("current", next_step_id="inspect_screen")
         if intent_kind == "help":
-            return _ask("help", "我可以做大屏方案、修改选中组件、回答数据问题；请告诉我你要做哪一张屏，或要改哪个组件。")
+            return _ask("help", "我可以做大屏方案、修改选中组件、读取屏上数据，也能检查布局/样式/数据健康并给建议；请告诉我你要做哪一张屏，或要改哪个组件。")
 
     # 6. No usable intent: deterministic structure rules only. Same-screen
     #    second generation with an explicit new_generation flag transitions.
