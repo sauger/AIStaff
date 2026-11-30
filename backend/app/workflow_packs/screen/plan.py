@@ -1291,14 +1291,12 @@ def build_screen_plan_draft(
         template_id = None
         custom_request = False
     assumptions = list(draft.get("assumptions") or [])
+    requested_chart_message = _requested_chart_type(user_message) is not None
     requested_chart = (
         build_requested_chart_plan(user_message=user_message, datasets=datasets)
-        if draft.get("append")
+        if requested_chart_message
         else (None, [], [])
     )
-    requested_chart_message = bool(draft.get("append")) and _requested_chart_type(
-        user_message
-    ) is not None
     if custom_request:
         slots = custom_slots
         assumptions.extend(custom_notes)

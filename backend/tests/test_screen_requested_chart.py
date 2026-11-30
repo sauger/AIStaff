@@ -76,3 +76,19 @@ def test_no_dataset_returns_an_explanation_instead_of_a_template() -> None:
     assert slot is None
     assert sources == []
     assert notes
+
+
+def test_explicit_chart_without_append_also_skips_the_four_module_default() -> None:
+    from app.workflow_packs.screen.plan import build_screen_plan_draft
+
+    draft = build_screen_plan_draft(
+        user_message="生成一个项目启动/完成趋势折线图",
+        turn_context=None,
+        bind={},
+        catalog={"datasets": [ERP]},
+    )
+
+    assert draft.get("append") is not True
+    assert len(draft["slots"]) == 1
+    assert draft["slots"][0]["chartType"] == "line"
+    assert draft["slots"][0]["dimensions"] == ["计划开始日期"]
