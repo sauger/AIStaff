@@ -7,8 +7,10 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.api.memories import (
+    MemoryCreate,
     MemoryPatch,
     PromoteRequest,
+    create_agent_memory,
     delete_memory,
     get_memory,
     list_agent_memories,
@@ -99,6 +101,23 @@ def test_memory_governance_permissions_and_promotion() -> None:
         assert proposal.proposed_units_json[0]["concept_type"] == "case"
         assert db.exec(select(MemoryRecord).where(MemoryRecord.id == "episode")).first() is not None
         assert delete_memory("profile", owner, db) == {"deleted": True}
+
+
+def test_only_admin_can_create_work_situation() -> None:
+    with _session() as db:
+        admin = User(id="admin", tenant_id="tenant", username="admin", role="admin", password_hash="x")
+        member = User(id="member", tenant_id="tenant", username="member", password_hash="x")
+        db.add_all([admin, member, AgentProfile(id="agent", tenant_id="tenant", name="员工")])
+        db.commit()
+        payload = MemoryCreate(content="供应商小王缺社保截图", importance=0.8, entity_keys=["小王"])
+        with pytest.raises(HTTPException) as error:
+            create_agent_memory("agent", payload, member, db)
+        assert error.value.status_code == 403
+        result = create_agent_memory("agent", payload, admin, db)
+        assert result["track"] == "episodic"
+        assert result["entity_keys"] == ["小王"]
+        assert result["agent_id"] == "agent"
+        assert db.get(MemoryRecord, result["id"]).content == "供应商小王缺社保截图"
 
 
 def test_memory_track_migration_is_repeatable() -> None:

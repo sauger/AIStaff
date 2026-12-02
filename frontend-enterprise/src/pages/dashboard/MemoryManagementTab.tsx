@@ -19,6 +19,7 @@ export default function MemoryManagementTab({ currentUser, agent }: {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<MemoryRead | null>(null);
+  const [creating, setCreating] = useState(false);
   const [content, setContent] = useState('');
   const [importance, setImportance] = useState(0.5);
   const [entities, setEntities] = useState('');
@@ -50,17 +51,37 @@ export default function MemoryManagementTab({ currentUser, agent }: {
     setEntities((row.entity_keys || []).join('、'));
   }
 
+  function openNew() {
+    setSelected(null);
+    setContent('');
+    setImportance(0.5);
+    setEntities('');
+    setCreating(true);
+  }
+
   async function save() {
-    if (!selected || !content.trim()) return;
+    if ((!selected && !creating) || !content.trim()) return;
     setSaving(true);
     try {
-      await api.patch(`/api/memories/${encodeURIComponent(selected.id)}`, {
-        content: content.trim(), importance,
-        ...(selected.track === 'episodic' ? { entity_keys: entities.split(/[,，、\n]/).map((key) => key.trim()).filter(Boolean) } : {}),
-      });
-      notify.success('记忆已保存');
+      const payload = { content: content.trim(), importance,
+        ...((creating || selected?.track === 'episodic')
+          ? { entity_keys: entities.split(/[,，、\n]/).map((key) => key.trim()).filter(Boolean) } : {}),
+      };
+      if (creating) {
+        await api.post(`/api/agents/${encodeURIComponent(agent?.id || '')}/memories`, payload);
+      } else if (selected) {
+        await api.patch(`/api/memories/${encodeURIComponent(selected.id)}`, payload);
+      }
+      notify.success(creating ? '工作情景已新增' : '记忆已保存');
       setSelected(null);
-      await load();
+      setCreating(false);
+      if (creating && (track !== 'episodic' || page !== 0 || query)) {
+        setTrack('episodic');
+        setPage(0);
+        setQuery('');
+      } else {
+        await load();
+      }
     } catch (error) { notify.error(error instanceof Error ? error.message : '保存失败'); }
     finally { setSaving(false); }
   }
@@ -108,9 +129,13 @@ export default function MemoryManagementTab({ currentUser, agent }: {
           className={`rounded-lg px-4 py-2 text-sm ${track === tab.value ? 'bg-[#e8f2ff] font-semibold text-[#1677ff]' : 'text-[#757f9c]'}`}>
           {tab.label}</button>)}
       </div>
-      <input aria-label="搜索记忆" placeholder="搜索内容、供应商名或单号" value={query}
-        onChange={(event) => { setQuery(event.target.value); setPage(0); }}
-        className="h-10 min-w-[240px] rounded-lg border border-[#e3e7f1] px-3 text-sm outline-none focus:border-[#1677ff]" />
+      <div className="flex flex-wrap items-center gap-3">
+        <input aria-label="搜索记忆" placeholder="搜索内容、供应商名或单号" value={query}
+          onChange={(event) => { setQuery(event.target.value); setPage(0); }}
+          className="h-10 min-w-[240px] rounded-lg border border-[#e3e7f1] px-3 text-sm outline-none focus:border-[#1677ff]" />
+        {admin && <button type="button" onClick={openNew}
+          className="h-10 rounded-lg bg-[#1677ff] px-4 text-sm font-medium text-white">新增工作情景</button>}
+      </div>
     </div>
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] text-left text-sm">
@@ -139,21 +164,21 @@ export default function MemoryManagementTab({ currentUser, agent }: {
       <span>{page + 1} / {Math.ceil(total / PAGE_SIZE)}</span>
       <button disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage((value) => value + 1)}>下一页</button>
     </div>}
-    <Sheet open={Boolean(selected)} onOpenChange={(value) => !value && setSelected(null)}>
+    <Sheet open={Boolean(selected) || creating} onOpenChange={(value) => { if (!value) { setSelected(null); setCreating(false); } }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-[520px]" aria-describedby={undefined}>
-        <SheetHeader><SheetTitle>编辑记忆</SheetTitle></SheetHeader>
-        {selected && <div className="mt-7 space-y-5 text-sm">
+        <SheetHeader><SheetTitle>{creating ? '新增工作情景' : '编辑记忆'}</SheetTitle></SheetHeader>
+        {(selected || creating) && <div className="mt-7 space-y-5 text-sm">
           <div><label htmlFor="memory-content" className="mb-2 block font-medium">内容</label>
             <textarea id="memory-content" value={content} onChange={(event) => setContent(event.target.value)}
               className="min-h-44 w-full rounded-lg border border-[#e3e7f1] p-3" maxLength={1200} /></div>
           <div><label htmlFor="memory-importance" className="mb-2 block font-medium">重要度：{importance.toFixed(2)}</label>
             <input id="memory-importance" type="range" min="0" max="1" step="0.01" value={importance}
               onChange={(event) => setImportance(Number(event.target.value))} className="w-full" /></div>
-          {selected.track === 'episodic' && <div><label htmlFor="memory-entities" className="mb-2 block font-medium">实体标签</label>
+          {(creating || selected?.track === 'episodic') && <div><label htmlFor="memory-entities" className="mb-2 block font-medium">实体标签</label>
             <input id="memory-entities" value={entities} onChange={(event) => setEntities(event.target.value)}
               placeholder="以逗号分隔" className="h-10 w-full rounded-lg border border-[#e3e7f1] px-3" /></div>}
-          <div className="flex justify-end gap-3"><button onClick={() => setSelected(null)}>取消</button>
-            <button onClick={() => void save()} disabled={saving || !content.trim()} className="rounded-lg bg-[#1677ff] px-4 py-2 text-white">保存</button></div>
+          <div className="flex justify-end gap-3"><button onClick={() => { setSelected(null); setCreating(false); }}>取消</button>
+            <button onClick={() => void save()} disabled={saving || !content.trim()} className="rounded-lg bg-[#1677ff] px-4 py-2 text-white">{creating ? '保存工作情景' : '保存'}</button></div>
         </div>}
       </SheetContent>
     </Sheet>

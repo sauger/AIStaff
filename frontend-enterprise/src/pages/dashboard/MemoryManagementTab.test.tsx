@@ -50,3 +50,15 @@ it('hides episodic actions for a member and saves one profile memory', async () 
   await user.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('/api/memories/p1', expect.objectContaining({ content: '喜欢表格' })));
 });
+
+it('lets an administrator add a work situation', async () => {
+  const user = userEvent.setup();
+  render(<MemoryManagementTab currentUser={{ id: 'admin', username: 'admin', role: 'admin', tenant_id: 'tenant_test' }} agent={agent} />);
+  await user.click(await screen.findByRole('button', { name: '新增工作情景' }));
+  await user.type(screen.getByRole('textbox', { name: '内容' }), '供应商小王缺社保截图');
+  await user.type(screen.getByRole('textbox', { name: '实体标签' }), '小王');
+  await user.click(screen.getByRole('button', { name: '保存工作情景' }));
+  await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/agents/agent-1/memories', {
+    content: '供应商小王缺社保截图', importance: 0.5, entity_keys: ['小王'],
+  }));
+});

@@ -37,6 +37,12 @@ class MemoryPatch(BaseModel):
     entity_keys: list[str] | None = None
 
 
+class MemoryCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=1200)
+    importance: float = Field(default=0.5, ge=0, le=1)
+    entity_keys: list[str] = Field(default_factory=list, max_length=20)
+
+
 class PromoteRequest(BaseModel):
     knowledge_base_id: str
 
@@ -89,6 +95,42 @@ def list_agent_memories(
         "items": [memory_read(row) for row in rows[offset : offset + limit]],
         "total": len(rows),
     }
+
+
+@governance_router.post("/agents/{agent_id}/memories", status_code=201)
+def create_agent_memory(
+    agent_id: str,
+    payload: MemoryCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> dict:
+    if not is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Administrator required")
+    agent = db.get(AgentProfile, agent_id)
+    if agent is None or agent.tenant_id != current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Content is required")
+    entity_keys = list(dict.fromkeys(key.strip() for key in payload.entity_keys if key.strip()))
+    if any(len(key) > 100 for key in entity_keys):
+        raise HTTPException(status_code=422, detail="Entity key is too long")
+    row = MemoryRecord(
+        tenant_id=current_user.tenant_id,
+        user_id=current_user.id,
+        username=current_user.username,
+        agent_id=agent_id,
+        track="episodic",
+        kind="episodic",
+        content=content,
+        importance=payload.importance,
+        entity_keys=entity_keys,
+        metadata_json={"source": "manual_entry", "agent_id": agent_id},
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return memory_read(row)
 
 
 @governance_router.get("/memories/{memory_id}")
