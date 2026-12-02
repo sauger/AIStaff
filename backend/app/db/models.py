@@ -628,6 +628,32 @@ class KnowledgeDiscoverySuggestion(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class KnowledgeReviewProposal(SQLModel, table=True):
+    """A proposed knowledge unit awaiting an administrator decision."""
+
+    __tablename__ = "knowledge_review_proposals"
+
+    id: str = Field(default_factory=lambda: new_id("kreview"), primary_key=True)
+    tenant_id: str = Field(index=True)
+    knowledge_base_id: str = Field(index=True)
+    knowledge_base_version_id: str = Field(index=True)
+    source_kind: str = Field(index=True)
+    title: str
+    proposed_action: str = Field(default="create", index=True)
+    proposed_units_json: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    old_unit_id: Optional[str] = Field(default=None, index=True)
+    conflict_diff_json: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
+    source_ref_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    context_json: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    submitter_user_id: Optional[str] = Field(default=None, index=True)
+    status: str = Field(default="pending", index=True)
+    rejection_reason: Optional[str] = None
+    decided_by_user_id: Optional[str] = None
+    decided_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class KnowledgeIngestJob(SQLModel, table=True):
     __tablename__ = "knowledge_ingest_jobs"
 

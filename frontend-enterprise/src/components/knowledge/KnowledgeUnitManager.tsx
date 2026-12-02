@@ -27,8 +27,8 @@ const stringValue = (value: unknown) => typeof value === 'string' ? value : '';
 const bodyOf = (markdown: string) => markdown.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
 const sourceLabel = (row: KnowledgeConceptRead) => {
   const kind = row.frontmatter.source_kind;
-  if (kind === 'conversation') return '对话回流';
-  if (kind === 'document' || row.document_id || row.source_refs.length) return '文档拆解';
+  if (kind === 'conversation' || kind === 'oral_correction' || kind === 'negative_feedback' || kind === 'memory_promotion') return '对话回流';
+  if (kind === 'document' || kind === 'attachment_update' || row.document_id || row.source_refs.length) return '文档拆解';
   return '人工录入';
 };
 const sourceText = (source: Record<string, unknown>, documents: KnowledgeDocumentRead[]) => [

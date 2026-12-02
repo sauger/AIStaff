@@ -53,6 +53,7 @@ import GeneralSkillsPage, {
   GeneralSkillNewPage,
 } from "./pages/GeneralSkillsPage";
 import KnowledgeManagePage, { KnowledgeAddPage } from "./pages/KnowledgePage";
+import KnowledgeReviewPage from "./pages/KnowledgeReviewPage";
 import CabinetPage from "./pages/CabinetPage";
 import MailPage from "./pages/MailPage";
 import ContactsPage from "./pages/ContactsPage";
@@ -169,6 +170,8 @@ function Shell({
       ? "/enterprise/dashboard"
       : location.pathname.startsWith("/enterprise/platform")
         ? "/enterprise/platform"
+        : location.pathname === "/enterprise/knowledge/review"
+          ? "/enterprise/knowledge/review"
         : location.pathname.startsWith("/enterprise/knowledge")
           ? "/enterprise/knowledge"
           : location.pathname.startsWith("/enterprise/general-skills")
@@ -405,7 +408,7 @@ function Shell({
   const hasEmployees = scopeAgents.some((item) => !item.is_overall);
   const isEmployeeScopedRoute = EMPLOYEE_SCOPED_PREFIXES.some((prefix) =>
     location.pathname.startsWith(prefix),
-  );
+  ) && location.pathname !== EnterpriseRoute.KnowledgeReview;
   const showEmployeeEmptyState =
     agentsLoaded && !hasEmployees && isEmployeeScopedRoute;
   const sourceAgents = agents.filter((item) =>
@@ -668,6 +671,10 @@ function Shell({
                     onLogout={onLogout}
                   />
                 }
+              />
+              <Route
+                path="/enterprise/knowledge/review"
+                element={<KnowledgeReviewPage canApprove={isAdmin} />}
               />
               <Route
                 path="/enterprise/knowledge"

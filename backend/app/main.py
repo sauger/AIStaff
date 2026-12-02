@@ -19,6 +19,7 @@ from app.api import (
     general_skills,
     knowledge,
     knowledge_bases,
+    knowledge_review,
     knowledge_proposals,
     memories,
     mock,
@@ -146,6 +147,8 @@ app.include_router(agents.scope_router)
 app.include_router(agents.enterprise_router)
 app.include_router(general_skills.router)
 app.include_router(knowledge_bases.router)
+app.include_router(knowledge_review.unit_router)
+app.include_router(knowledge_review.proposal_router)
 app.include_router(knowledge.router)
 app.include_router(cabinet_router)
 app.include_router(mail_router)

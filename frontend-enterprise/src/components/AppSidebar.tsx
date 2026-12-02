@@ -20,6 +20,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { ComponentType, SVGProps } from 'react';
 import { cn } from '@/lib/utils';
+import { api } from '@/api/client';
 import { teamIdFromScope, toTeamScope } from '@/lib/agent-scope-storage';
 import EmployeeAvatar from './EmployeeAvatar';
 import BrandLogo from './BrandLogo';
@@ -93,6 +94,31 @@ const CAPABILITY_NAV: NavItem[] = [
   { route: EnterpriseRoute.Skills, label: 'SOP', Icon: IconClipboard },
   { route: EnterpriseRoute.Tools, label: '工具', Icon: IconBriefcase },
 ];
+
+function KnowledgeReviewNavButton({ selected, onNavigate, isAdmin, collapsed = false }: {
+  selected: string; onNavigate: (route: string) => void; isAdmin: boolean; collapsed?: boolean;
+}) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    const refresh = () => { void api.get<{ pending_count: number }>('/api/knowledge/proposals?limit=1')
+      .then((result) => { if (live) setCount(result.pending_count); }).catch(() => {}); };
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('knowledge-review-changed', refresh);
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener('knowledge-review-changed', refresh); };
+  }, [isAdmin]);
+  if (!isAdmin) return null;
+  return <SidebarMenuItem>
+    <SidebarMenuButton type="button" tooltip="更新待审箱" isActive={selected === EnterpriseRoute.KnowledgeReview}
+      onClick={() => onNavigate(EnterpriseRoute.KnowledgeReview)}
+      className={cn('h-[34px] gap-2 rounded-xl text-xs text-sidebar-foreground hover:bg-sidebar-accent', collapsed ? 'justify-center px-0' : 'ml-4 w-[calc(100%-16px)] px-3')}>
+      <IconClipboard className="size-[14px]!" /><span className={collapsed ? 'sr-only' : ''}>更新待审箱</span>
+      <span aria-label={`${count} 条待处理`} className={cn('rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800', collapsed ? 'absolute ml-8 -mt-6 px-1' : 'ml-auto')}>{count}</span>
+    </SidebarMenuButton>
+  </SidebarMenuItem>;
+}
 
 const SYSTEM_NAV: NavItem[] = [
   { route: EnterpriseRoute.Company, label: '企业管理', Icon: IconOrg },
@@ -727,14 +753,13 @@ function CollapsedSidebar({
 
             <CollapsedGroupLabel>能力</CollapsedGroupLabel>
             {CAPABILITY_NAV.map((item) => (
-              <CollapsedNavButton
-                key={item.route}
+              <div key={item.route}><CollapsedNavButton
                 item={item}
                 selected={selected}
                 onNavigate={onNavigate}
                 radius={10}
                 iconSize={14}
-              />
+              />{item.route === EnterpriseRoute.Knowledge && <KnowledgeReviewNavButton selected={selected} onNavigate={onNavigate} isAdmin={isAdmin} collapsed />}</div>
             ))}
           </div>
         </div>
@@ -872,7 +897,7 @@ function ManagementSidebar({
             <GroupLabel>员工能力</GroupLabel>
             <SidebarMenu className="gap-[2px]">
               {CAPABILITY_NAV.map((item) => (
-                <CardNavButton key={item.route} item={item} selected={selected} onNavigate={onNavigate} />
+                <div key={item.route}><CardNavButton item={item} selected={selected} onNavigate={onNavigate} />{item.route === EnterpriseRoute.Knowledge && <KnowledgeReviewNavButton selected={selected} onNavigate={onNavigate} isAdmin={isAdmin} />}</div>
               ))}
             </SidebarMenu>
           </div>

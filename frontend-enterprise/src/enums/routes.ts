@@ -12,6 +12,7 @@ export enum EnterpriseRoute {
   Feedback = '/enterprise/feedback',
   Channels = '/enterprise/channels',
   Knowledge = '/enterprise/knowledge',
+  KnowledgeReview = '/enterprise/knowledge/review',
   Cabinet = '/enterprise/cabinet',
   Mail = '/enterprise/mail',
   Contacts = '/enterprise/contacts',
