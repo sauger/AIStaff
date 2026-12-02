@@ -2191,6 +2191,10 @@ class MemoryRecord(SQLModel, table=True):
     contact_id: Optional[str] = Field(default=None, index=True)
     username: Optional[str] = Field(default=None, index=True)
     session_id: Optional[str] = Field(default=None, index=True)
+    track: str = Field(default="profile", index=True)
+    agent_id: Optional[str] = Field(default=None, index=True)
+    entity_keys: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    last_recalled_at: Optional[datetime] = None
     kind: str = Field(default="conversation", index=True)
     content: str
     importance: float = 0.5

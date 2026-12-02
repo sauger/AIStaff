@@ -75,6 +75,7 @@ def init_db() -> None:
     _migrate_agent_primary_owner()
     _migrate_wecom_apps()
     _migrate_identity_contacts()
+    _migrate_memory_tracks()
     _purge_orphaned_chat_sessions()
 
 
@@ -83,6 +84,42 @@ def _migrate_identity_contacts() -> None:
         return
     with engine.begin() as connection:
         migrate_identity_contacts(connection)
+
+
+def _migrate_memory_tracks() -> None:
+    if not str(database_url).startswith("sqlite"):
+        return
+    with engine.begin() as connection:
+        migrate_memory_tracks(connection)
+
+
+def migrate_memory_tracks(connection) -> None:
+    if "memories" not in inspect(connection).get_table_names():
+        return
+    _add_column_if_missing(connection, "memories", "track", "VARCHAR DEFAULT 'profile'")
+    _add_column_if_missing(connection, "memories", "agent_id", "VARCHAR")
+    _add_column_if_missing(connection, "memories", "entity_keys", "JSON DEFAULT '[]'")
+    _add_column_if_missing(connection, "memories", "last_recalled_at", "DATETIME")
+    connection.execute(
+        text("UPDATE memories SET track = 'profile' WHERE track IS NULL OR track = ''")
+    )
+    connection.execute(text("UPDATE memories SET entity_keys = '[]' WHERE entity_keys IS NULL"))
+    connection.execute(text(
+        "UPDATE memories SET agent_id = json_extract(metadata_json, '$.agent_id') "
+        "WHERE agent_id IS NULL AND json_valid(metadata_json) "
+        "AND json_type(metadata_json, '$.agent_id') = 'text'"
+    ))
+    columns = {item["name"] for item in inspect(connection).get_columns("memories")}
+    if "session_id" in columns and "sessions" in inspect(connection).get_table_names():
+        connection.execute(
+            text(
+                "UPDATE memories SET agent_id = (SELECT agent_id FROM sessions "
+                "WHERE sessions.id = memories.session_id) "
+                "WHERE agent_id IS NULL AND session_id IS NOT NULL"
+            )
+        )
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_memories_agent_id ON memories (agent_id)"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_memories_track ON memories (track)"))
 
 
 def migrate_identity_contacts(connection) -> None:

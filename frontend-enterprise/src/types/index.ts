@@ -410,6 +410,10 @@ export type MemoryRead = {
   username?: string;
   session_id?: string;
   kind: string;
+  track?: 'profile' | 'episodic';
+  agent_id?: string | null;
+  entity_keys?: string[];
+  last_recalled_at?: string | null;
   content: string;
   importance: number;
   metadata: Record<string, unknown>;

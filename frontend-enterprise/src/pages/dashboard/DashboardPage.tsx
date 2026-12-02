@@ -18,7 +18,7 @@ import EmployeeAvatarEditor from '../../components/EmployeeAvatarEditor';
 import EmployeeProfileEditor from '../../components/EmployeeProfileEditor';
 import StaffdeckIcon from '../../components/StaffdeckIcon';
 import ScheduledTasksTab from './ScheduledTasksTab';
-import MemoriesTab from './MemoriesTab';
+import MemoryManagementTab from './MemoryManagementTab';
 import ConversationLogsTab from './ConversationLogsTab';
 import WorkRecordTab from './WorkRecordTab';
 import EvolutionPanel from './EvolutionPanel';
@@ -390,7 +390,7 @@ export default function DashboardPage({
         </>
       )}
       {profileTab === 'scheduled' && <ScheduledTasksTab />}
-      {profileTab === 'memories' && <MemoriesTab currentUser={currentUser} agent={selectedAgent} />}
+      {profileTab === 'memories' && <MemoryManagementTab currentUser={currentUser} agent={selectedAgent} />}
       {profileTab === 'logs' && <ConversationLogsTab />}
       <EmployeeAvatarEditor
         agent={selectedAgent}
@@ -453,7 +453,7 @@ const PROFILE_TABS: {
 }[] = [
   { key: 'work', label: '工作记录', Icon: IconProfileFile, route: EnterpriseRoute.Dashboard },
   { key: 'scheduled', label: '定时任务', Icon: IconProfileAlarm, route: EnterpriseRoute.ScheduledTasks },
-  { key: 'memories', label: '记忆', Icon: IconProfileHistory, route: EnterpriseRoute.Memories },
+  { key: 'memories', label: '记忆管理', Icon: IconProfileHistory, route: EnterpriseRoute.Memories },
   { key: 'logs', label: '对话日志', Icon: IconProfileCalendar, route: EnterpriseRoute.Feedback },
 ];
 

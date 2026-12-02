@@ -209,6 +209,8 @@ class MemoryService:
             existing.importance = importance
             existing.updated_at = now
             existing.metadata_json = {**(existing.metadata_json or {}), **metadata}
+            if agent_id:
+                existing.agent_id = agent_id
             record = existing
         else:
             record = MemoryRecord(
@@ -220,6 +222,7 @@ class MemoryService:
                 content=content[:1200],
                 importance=importance,
                 metadata_json=metadata,
+                agent_id=agent_id,
             )
             self.db.add(record)
         self._stamp_contact_id(record, session_id, scope.contact_id if scope is not None else None)
@@ -408,6 +411,10 @@ def memory_read(record: MemoryRecord) -> dict[str, Any]:
         "username": record.username,
         "session_id": record.session_id,
         "kind": record.kind,
+        "track": record.track,
+        "agent_id": memory_agent_id(record),
+        "entity_keys": record.entity_keys or [],
+        "last_recalled_at": record.last_recalled_at.isoformat() if record.last_recalled_at else None,
         "content": record.content,
         "importance": record.importance,
         "metadata": record.metadata_json or {},
@@ -444,6 +451,8 @@ def memory_rows_for_read(
 
 
 def memory_agent_id(record: MemoryRecord) -> str | None:
+    if record.agent_id:
+        return record.agent_id
     metadata = record.metadata_json or {}
     value = metadata.get("agent_id")
     if isinstance(value, str) and value.strip():
