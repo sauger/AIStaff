@@ -43,6 +43,8 @@ from app.knowledge.schema import (
     KnowledgeBaseCreateRequest,
     KnowledgeConceptRead,
     KnowledgeConceptUpdateRequest,
+    KnowledgeUnitWriteRequest,
+    KnowledgeUnitDeprecateRequest,
     KnowledgeBaseRead,
     KnowledgeBaseRollbackRequest,
     KnowledgeBaseUpdateRequest,
@@ -53,6 +55,7 @@ from app.knowledge.okf import (
     lint_okf_concepts,
     normalize_concept_id,
     parse_okf_markdown,
+    render_okf_markdown,
     persist_lint_issues,
     upsert_concepts,
 )
@@ -512,6 +515,130 @@ def upsert_okf_concept(
         ],
     )
     return concept_read(rows[0])
+
+
+UNIT_TYPES = {"business_rule", "glossary", "playbook", "case", "guardrail_rule"}
+ASSERTION_TYPES = {
+    "argument_present",
+    "argument_one_of",
+    "precondition_tool_succeeded",
+}
+
+
+def _validate_guardrail_meta(meta: dict) -> None:
+    if not isinstance(meta.get("target_tool"), str) or not meta["target_tool"].strip():
+        raise HTTPException(status_code=422, detail="请选择目标工具")
+    assertions = meta.get("assertions")
+    if not isinstance(assertions, list) or not assertions:
+        raise HTTPException(status_code=422, detail="请添加断言规则")
+    for assertion in assertions:
+        if not isinstance(assertion, dict) or assertion.get("type") not in ASSERTION_TYPES:
+            raise HTTPException(status_code=422, detail="不支持的断言规则")
+        kind = assertion["type"]
+        required = {
+            "argument_present": ("argument",),
+            "argument_one_of": ("argument", "value", "required_argument"),
+            "precondition_tool_succeeded": ("tool",),
+        }[kind]
+        if any(
+            not isinstance(assertion.get(key), str) or not assertion[key].strip()
+            for key in required
+        ):
+            raise HTTPException(status_code=422, detail="断言规则字段不完整")
+
+
+@router.put("/{knowledge_base_id}/units/{unit_id:path}", response_model=KnowledgeConceptRead)
+def save_knowledge_unit(
+    knowledge_base_id: str,
+    unit_id: str,
+    request: KnowledgeUnitWriteRequest,
+    agent_id: str | None = Query(None),
+    db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> KnowledgeConceptRead:
+    version = _writable_knowledge_version(
+        db, request.tenant_id, knowledge_base_id, agent_id, current_user
+    )
+    if not request.title.strip() or not request.summary.strip():
+        raise HTTPException(status_code=422, detail="标题和摘要不能为空")
+    if (
+        request.effective_from
+        and request.effective_until
+        and request.effective_from > request.effective_until
+    ):
+        raise HTTPException(status_code=422, detail="生效结束时间不能早于开始时间")
+    if request.concept_type == "guardrail_rule":
+        _validate_guardrail_meta(request.structured_meta)
+    elif request.structured_meta:
+        raise HTTPException(status_code=422, detail="仅红线规则支持断言配置")
+    normalized_id = normalize_concept_id(unit_id)
+    if not normalized_id.startswith("units/") or normalized_id == "units":
+        raise HTTPException(status_code=422, detail="无效的知识单元 ID")
+    existing = db.exec(select(KnowledgeConcept).where(
+        KnowledgeConcept.tenant_id == request.tenant_id,
+        KnowledgeConcept.knowledge_base_version_id == version.id,
+        KnowledgeConcept.concept_id == normalized_id,
+    )).first()
+    if existing and existing.concept_type not in UNIT_TYPES:
+        raise HTTPException(status_code=409, detail="该路径已被其他知识占用")
+    related = list(dict.fromkeys(request.related_concept_ids))
+    for related_id in related:
+        if related_id == normalized_id or not db.exec(select(KnowledgeConcept.id).where(
+            KnowledgeConcept.tenant_id == request.tenant_id,
+            KnowledgeConcept.knowledge_base_version_id == version.id,
+            KnowledgeConcept.concept_id == related_id,
+            KnowledgeConcept.status != "deleted",
+        )).first():
+            raise HTTPException(status_code=422, detail="关联知识单元不存在")
+    old_meta = existing.frontmatter_json or {} if existing else {}
+    frontmatter = {
+        "type": request.concept_type,
+        "title": request.title.strip(),
+        "description": request.summary.strip(),
+        "version": int(old_meta.get("version") or 0) + 1,
+        "source_kind": old_meta.get("source_kind", "manual"),
+        "related_concept_ids": related,
+        "effective_from": request.effective_from or "",
+        "effective_until": request.effective_until or "",
+        "structured_meta": (
+            request.structured_meta if request.concept_type == "guardrail_rule" else {}
+        ),
+    }
+    content_md = render_okf_markdown(frontmatter, request.body_md)
+    row = upsert_concepts(db, request.tenant_id, knowledge_base_id, version.id, [{
+        "concept_id": normalized_id,
+        "content_md": content_md,
+        "document_id": existing.document_id if existing else None,
+        "source_refs": existing.source_refs_json if existing else [],
+        "status": request.status,
+    }])[0]
+    return concept_read(row)
+
+
+@router.post(
+    "/{knowledge_base_id}/units/{unit_id:path}/deprecate",
+    response_model=KnowledgeConceptRead,
+)
+def deprecate_knowledge_unit(
+    knowledge_base_id: str,
+    unit_id: str,
+    request: KnowledgeUnitDeprecateRequest,
+    agent_id: str | None = Query(None),
+    db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+) -> KnowledgeConceptRead:
+    version = _writable_knowledge_version(
+        db, request.tenant_id, knowledge_base_id, agent_id, current_user
+    )
+    row = _get_concept(db, request.tenant_id, knowledge_base_id, version.id, unit_id)
+    if row.concept_type not in UNIT_TYPES:
+        raise HTTPException(status_code=422, detail="该记录不是知识单元")
+    row.status = "deprecated"
+    row.updated_at = utc_now()
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return concept_read(row)
 
 
 @router.get("/{knowledge_base_id}/okf/export", dependencies=[Depends(require_agent_scope_viewer)])

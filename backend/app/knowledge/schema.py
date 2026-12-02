@@ -186,6 +186,23 @@ class KnowledgeConceptUpdateRequest(BaseModel):
     status: Literal["active", "archived"] = "active"
 
 
+class KnowledgeUnitWriteRequest(BaseModel):
+    tenant_id: str
+    concept_type: Literal["business_rule", "glossary", "playbook", "case", "guardrail_rule"]
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=150)
+    body_md: str = ""
+    related_concept_ids: list[str] = Field(default_factory=list)
+    effective_from: Optional[str] = None
+    effective_until: Optional[str] = None
+    structured_meta: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["active", "draft", "deprecated"] = "draft"
+
+
+class KnowledgeUnitDeprecateRequest(BaseModel):
+    tenant_id: str
+
+
 class KnowledgeOkfImportRequest(BaseModel):
     tenant_id: str
     knowledge_base_id: Optional[str] = None

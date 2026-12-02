@@ -32,6 +32,7 @@ import {
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import KnowledgeGraphCanvas from '@/components/KnowledgeGraphCanvas';
+import { KnowledgeUnitManager } from '@/components/knowledge/KnowledgeUnitManager';
 import { ModelConfigDropdown } from '@/components/ModelConfigDropdown';
 import { Paginator } from '@/components/Paginator';
 import { ResourceImportDialog } from '@/components/ResourceImportDialog';
@@ -215,6 +216,7 @@ export default function KnowledgeManagePage({ currentUser, onLogout }: Knowledge
     () => window.localStorage.getItem(`${KNOWLEDGE_SEARCH_MODEL_STORAGE_KEY}:${TENANT_ID}`) || '',
   );
   const [okfConcepts, setOkfConcepts] = useState<KnowledgeConceptRead[]>([]);
+  const [detailTab, setDetailTab] = useState<'units' | 'documents'>('units');
   const [okfLoading, setOkfLoading] = useState(false);
   const [okfImportOpen, setOkfImportOpen] = useState(false);
   const [okfImporting, setOkfImporting] = useState(false);
@@ -488,6 +490,7 @@ export default function KnowledgeManagePage({ currentUser, onLogout }: Knowledge
 
   function selectKnowledgeBase(knowledgeBaseId: string) {
     setKnowledgeBaseFilter(knowledgeBaseId);
+    setDetailTab('units');
     const nextDocument =
       knowledgeBaseId === '__all__'
         ? documents[0] || null
@@ -1219,21 +1222,45 @@ export default function KnowledgeManagePage({ currentUser, onLogout }: Knowledge
       </div>
 
       <div className="mt-[16px] flex flex-col gap-[16px]">
-        <KCard title="知识图谱">
-          {!selectedDocument ? (
-            <EmptyState description="选择知识库后查看文档卡片、知识索引和知识图谱" />
-          ) : (
-            <目录索引Overview
-              document={selectedDocument}
-              knowledgeBase={selectedKnowledgeBase}
-              buckets={buckets}
-              okfConcepts={okfConcepts}
+        <KCard title={selectedKnowledgeBase?.name || '知识库详情'}>
+          <div role="tablist" aria-label="知识库内容" className="mb-4 flex gap-5 border-b border-[#eceef1]">
+            <button type="button" role="tab" aria-selected={detailTab === 'units'} className={cn('border-b-2 pb-3 text-[14px]', detailTab === 'units' ? 'border-[#1a71ff] font-semibold text-[#1a71ff]' : 'border-transparent text-[#858b9c]')} onClick={() => setDetailTab('units')}>知识单元</button>
+            <button type="button" role="tab" aria-selected={detailTab === 'documents'} className={cn('border-b-2 pb-3 text-[14px]', detailTab === 'documents' ? 'border-[#1a71ff] font-semibold text-[#1a71ff]' : 'border-transparent text-[#858b9c]')} onClick={() => setDetailTab('documents')}>源文档列表</button>
+          </div>
+          {detailTab === 'units' ? (
+            selectedKnowledgeBase ? <KnowledgeUnitManager
+              key={selectedKnowledgeBase.id}
+              knowledgeBaseId={selectedKnowledgeBase.id}
+              agentId={effectiveAgentId}
+              concepts={okfConcepts}
+              documents={documents.filter((item) => item.knowledge_base_id === selectedKnowledgeBase.id)}
               canEdit={canManageCurrentScope}
-              onEditDocument={openEditDocument}
-              onEditBucket={openBucketEditor}
-              onViewConcept={openConceptViewer}
-              onEditConcept={openConceptEditor}
-            />
+              onChanged={() => loadOkfConcepts(selectedKnowledgeBase.id, false)}
+            /> : <EmptyState description="选择知识库后管理知识单元" />
+          ) : (
+            <div className="space-y-4">
+              <div aria-label="源文档列表" className="flex flex-wrap gap-2">
+                {documents.filter((item) => item.knowledge_base_id === selectedKnowledgeBase?.id).map((item) => (
+                  <button key={item.id} type="button" onClick={() => void loadBuckets(item)}
+                    className={cn('rounded-[10px] border px-3 py-2 text-[13px]', selectedDocument?.id === item.id ? 'border-[#1a71ff] bg-[#edf4ff] text-[#1a71ff]' : 'border-[#e3e7f1]')}>
+                    {item.title || item.filename}
+                  </button>
+                ))}
+              </div>
+              {!selectedDocument ? <EmptyState description="该知识库暂无源文档" /> : (
+                <目录索引Overview
+                  document={selectedDocument}
+                  knowledgeBase={selectedKnowledgeBase}
+                  buckets={buckets}
+                  okfConcepts={okfConcepts}
+                  canEdit={canManageCurrentScope}
+                  onEditDocument={openEditDocument}
+                  onEditBucket={openBucketEditor}
+                  onViewConcept={openConceptViewer}
+                  onEditConcept={openConceptEditor}
+                />
+              )}
+            </div>
           )}
         </KCard>
 
