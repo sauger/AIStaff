@@ -62,6 +62,9 @@ import ScheduledDraftCard from './ScheduledDraftCard';
 import WecomApprovalConfirmCard from './WecomApprovalConfirmCard';
 import SlashCommandChip from './SlashCommandChip';
 import { slashCommandMessage } from '../slashCommands';
+import { formatMessageTime, useMessageTime } from './useMessageTime';
+import timeStyles from './MessageTime.module.css';
+import MessageTime from './MessageTime';
 
 export type MessageRender = {
   traceTurnId: string;
@@ -143,6 +146,8 @@ export default function MessageBubble({
     statusOnly,
   } = render;
   const queuedMessage = item.role === 'user' && item.metadata?.queued === true;
+  const sentTime = item.role === 'user' && !queuedMessage ? formatMessageTime(item.created_at) : '';
+  const messageTime = useMessageTime(Boolean(sentTime));
   const sentSlashCommand = item.role === 'user'
     ? slashCommandMessage(visibleContent, chat.slashCommands)
     : null;
@@ -213,8 +218,15 @@ export default function MessageBubble({
               'cw-message-bubble',
               chatBubbleClass(item.role, item.isError),
               queuedMessage && CHAT_QUEUED_BUBBLE_CLASS,
+              sentTime && timeStyles.bubble,
             )}
+            ref={messageTime.ref}
+            tabIndex={sentTime ? 0 : undefined}
+            {...(sentTime ? messageTime.handlers : {})}
           >
+          {messageTime.visible && (
+            <MessageTime value={item.created_at} label={sentTime} />
+          )}
           {queuedMessage && (
             <button
               type="button"

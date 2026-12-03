@@ -9,6 +9,7 @@ import type { AgentProfileRead, ChatSession } from '@/types';
 
 import type { UseChatSession } from '../useChatSession';
 import ChatWorkbench from './ChatWorkbench';
+import Composer from '../components/Composer';
 
 afterEach(cleanup);
 
@@ -151,6 +152,29 @@ function workbenchElement(chat: UseChatSession) {
 }
 
 describe('ChatWorkbench', () => {
+  it('reuses the send button to stop a running reply and restores it afterward', () => {
+    const chat = buildChat();
+    const composer = (running: boolean) => (
+      <MemoryRouter>
+        <I18nProvider>
+          <Composer variant="workbench" chat={{ ...chat, input: running ? '' : '你好', currentSessionRunning: running }} />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+    const view = render(composer(false));
+    const button = screen.getByRole('button', { name: '发送' });
+    fireEvent.click(button);
+    expect(chat.send).toHaveBeenCalledTimes(1);
+    view.rerender(composer(true));
+    expect(screen.getByRole('button', { name: '停止生成' })).toBe(button);
+    expect(screen.queryByRole('button', { name: /发送/ })).toBeNull();
+    fireEvent.click(button);
+    expect(chat.abortStream).toHaveBeenCalledTimes(1);
+    expect(chat.send).toHaveBeenCalledTimes(1);
+    view.rerender(composer(false));
+    expect(screen.getByRole('button', { name: '发送' })).toBe(button);
+  });
+
   it('opens the three-pane workspace on the chat root', () => {
     renderWorkbench('/workspace/chat');
     expect(screen.queryByText('从一个问题或一项任务开始')).toBeNull();

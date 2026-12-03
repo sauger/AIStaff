@@ -178,6 +178,13 @@
   border-radius: 12px;
   text-align: left;
 }
+.cw-account-trigger:focus {
+  outline: none;
+  box-shadow: none;
+}
+.cw-account-trigger:focus-visible {
+  background: var(--surface-muted);
+}
 .cw-account-trigger-collapsed {
   width: 48px;
   padding: 0;
@@ -1065,6 +1072,14 @@
   background: #18181a;
   color: #fff;
 }
+.cw-composer-send[type="button"] {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+.cw-composer-send[type="button"] > svg {
+  fill: currentColor;
+  stroke: none;
+}
 .cw-composer-send:disabled {
   background: #18181a;
   color: #fff;
@@ -1226,6 +1241,14 @@
   margin-top: 10px;
   font: inherit;
   color: inherit;
+}
+.cw-history-search:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--cw-line);
+}
+.cw-history-search:focus-visible {
+  border-color: var(--border-strong);
 }
 .cw-history-list {
   padding-top: 12px;

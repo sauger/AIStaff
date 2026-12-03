@@ -564,25 +564,19 @@ export default function Composer({ chat, variant = 'default' }: { chat: UseChatS
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              {currentSessionRunning && (
-                <button
-                  type="button"
-                  className={cn(CHAT_COMPOSER_SEND_BTN_CLASS, CHAT_COMPOSER_STOP_BTN_CLASS)}
-                  onClick={abortStream}
-                  aria-label="停止生成"
-                  title="停止生成"
-                >
-                  <StaffdeckIcon name="stop" size={18} />
-                </button>
-              )}
               <button
-                type="submit"
-                className={cn(CHAT_COMPOSER_SEND_BTN_CLASS, isWorkbench && 'cw-composer-send')}
-                disabled={sendDisabled}
-                aria-label={currentSessionRunning ? '加入发送队列' : '发送'}
-                title={currentSessionRunning ? '加入发送队列' : '发送'}
+                type={currentSessionRunning ? 'button' : 'submit'}
+                className={cn(
+                  CHAT_COMPOSER_SEND_BTN_CLASS,
+                  isWorkbench && 'cw-composer-send',
+                  currentSessionRunning && CHAT_COMPOSER_STOP_BTN_CLASS,
+                )}
+                onClick={currentSessionRunning ? abortStream : undefined}
+                disabled={!currentSessionRunning && sendDisabled}
+                aria-label={currentSessionRunning ? '停止生成' : '发送'}
+                title={currentSessionRunning ? '停止生成' : '发送'}
               >
-                <StaffdeckIcon name="send" size={18} />
+                <StaffdeckIcon name={currentSessionRunning ? 'stop' : 'send'} size={18} />
               </button>
             </div>
           </div>

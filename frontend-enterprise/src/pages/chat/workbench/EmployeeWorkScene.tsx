@@ -30,7 +30,7 @@ export default function EmployeeWorkScene({
     if (appearance === 'ink') {
       return {
         actorMarkup: inkMarkup(artId, true, true, color),
-        handsMarkup: WORK_SCENE_ASSETS.hands.replace(/fill="black"/g, `fill="${inkColorFor(artId)}"`),
+        handsMarkup: WORK_SCENE_ASSETS.hands.replace(/fill="black"/g, `fill="${inkColorFor(artId, color)}"`),
       };
     }
     return { actorMarkup: WORK_SCENE_ASSETS.body, handsMarkup: WORK_SCENE_ASSETS.hands };
